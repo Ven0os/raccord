@@ -1,12 +1,17 @@
 name: Release
 
-# Pushing a version tag (v1.2.3) builds Raccord.exe on Windows and publishes it as a download.
+# Pushing a version tag (v1.2.3) builds the Raccord installer on Windows and publishes it as a download.
 on:
   push:
     tags: ["v*"]
 
 permissions:
   contents: write
+
+env:
+  # ffmpeg shipped inside the installer, checked against its SHA-256.
+  FFMPEG_URL: https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip
+  FFMPEG_SHA256: b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
 
 jobs:
   build:
@@ -19,15 +24,44 @@ jobs:
           rustup update stable --no-self-update
           rustup default stable
 
-      - name: Build
+      - name: Build Raccord
         env:
           # Links the C runtime in, so the exe starts on a PC without the Visual C++ redistributable.
           RUSTFLAGS: -C target-feature=+crt-static
         run: cargo build --profile dist --locked
 
+      - name: Gather Raccord and ffmpeg
+        run: |
+          Invoke-WebRequest $env:FFMPEG_URL -OutFile ffmpeg.zip
+          if ((Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash -ne $env:FFMPEG_SHA256) { throw "ffmpeg: unexpected checksum" }
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg-unzipped
+          $ffmpeg = (Get-ChildItem ffmpeg-unzipped -Directory | Select-Object -First 1).FullName
+          New-Item -ItemType Directory -Force dist/app | Out-Null
+          Copy-Item target/dist/raccord.exe dist/app/Raccord.exe
+          Copy-Item "$ffmpeg/bin/ffmpeg.exe", "$ffmpeg/bin/ffprobe.exe" dist/app/
+          Copy-Item "$ffmpeg/LICENSE" dist/app/LICENSE-ffmpeg.txt
+          Copy-Item "$ffmpeg/README.txt" dist/app/README-ffmpeg.txt
+
+      - name: Build the installer
+        run: |
+          choco install innosetup --no-progress -y
+          $iscc = (Get-ChildItem "C:\Program Files (x86)\Inno Setup*\ISCC.exe", "C:\Program Files\Inno Setup*\ISCC.exe" -ErrorAction SilentlyContinue | Select-Object -First 1).FullName
+          if (-not $iscc) { Write-Output "::error::Inno Setup not found"; exit 1 }
+          $out = & $iscc "/DAppVersion=$($env:GITHUB_REF_NAME.TrimStart('v'))" installer\raccord.iss 2>&1
+          $out | Write-Output
+          if ($LASTEXITCODE) { Write-Output "::error::ISCC: $(($out | Select-Object -Last 4) -join ' | ')"; exit 1 }
+
+      - name: Test the installer
+        run: |
+          $dir = "$env:RUNNER_TEMP\raccord"
+          $p = Start-Process dist\Raccord-Setup.exe -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$dir" -Wait -PassThru
+          if ($p.ExitCode) { Write-Output "::error::setup exit code $($p.ExitCode)"; exit 1 }
+          foreach ($f in 'Raccord.exe', 'ffmpeg.exe', 'ffprobe.exe') {
+            if (-not (Test-Path "$dir\$f")) { Write-Output "::error::$f not installed"; exit 1 }
+          }
+          & "$dir\ffprobe.exe" -hide_banner -version
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          Copy-Item target/dist/raccord.exe Raccord.exe
-          gh release create $env:GITHUB_REF_NAME Raccord.exe --verify-tag --title "Raccord $env:GITHUB_REF_NAME" --notes-file .github/release-notes.md
+        run: gh release create $env:GITHUB_REF_NAME dist/Raccord-Setup.exe --verify-tag --title "Raccord $env:GITHUB_REF_NAME" --notes-file .github/release-notes.md

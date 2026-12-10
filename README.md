@@ -1,19 +1,19 @@
 # Raccord
 
-Logiciel de montage vidéo natif pour Windows (Rust, egui). Il a besoin de `ffmpeg` et `ffprobe` : dans le PATH,
-à côté de `Raccord.exe`, ou installés par winget, scoop ou chocolatey (Raccord les trouve seul). S’ils manquent,
-un bandeau l’indique au-dessus de l’aperçu. Après l’installation, cliquez sur « Vérifier » : les miniatures, formes
-d’onde et images de l’aperçu se rechargent.
+Logiciel de montage vidéo natif pour Windows (Rust, egui).
 
 ## Télécharger
 
-**[Télécharger Raccord.exe](https://github.com/Ven0os/raccord/releases/latest/download/Raccord.exe)** (Windows 64 bits).
-Installez ensuite ffmpeg une seule fois avec `winget install ffmpeg`. L’application n’est pas signée : si Windows
-l’arrête, cliquez sur « Informations complémentaires », puis « Exécuter quand même ».
+**[Télécharger Raccord-Setup.exe](https://github.com/Ven0os/raccord/releases/latest/download/Raccord-Setup.exe)**
+(Windows 64 bits) et double-cliquez dessus. Il installe en une fois Raccord et tout ce qu’il lui faut (ffmpeg compris),
+sans droits administrateur, avec un raccourci sur le bureau et dans le menu Démarrer.
+
+Si Windows affiche « Windows a protégé votre ordinateur » (l’application n’est pas signée), cliquez sur
+« Informations complémentaires », puis « Exécuter quand même ».
 
 ## Lancer
 
-Double-cliquez sur `Raccord.exe`. Pour ouvrir directement un projet : glissez son fichier `.json` sur la fenêtre,
+Ouvrez Raccord depuis le bureau ou le menu Démarrer. Pour ouvrir directement un projet : glissez son fichier `.json` sur la fenêtre,
 choisissez « Ouvrir avec › Raccord » dans l’Explorateur, ou lancez `Raccord.exe projet.json`.
 
 ## Recompiler

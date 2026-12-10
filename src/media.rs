@@ -67,16 +67,21 @@ pub fn missing_tools(again: bool) -> Vec<&'static str> {
     v
 }
 
-/// Looks on the PATH, then in `tool_dirs` (a fresh install is often not yet on this process's PATH);
-/// remembers the folder found for `command`.
+/// Takes the ffmpeg the installer put beside Raccord, else looks on the PATH, then in `tool_dirs` (a fresh
+/// install is often not yet on this process's PATH); remembers the folder found for `command`.
 fn locate_tools() -> Vec<&'static str> {
     let tools = ["ffmpeg", "ffprobe"];
     let runs = |p: PathBuf| quiet(Command::new(p)).arg("-version").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
         .status().is_ok_and(|s| s.success());
+    let complete = |d: &PathBuf| tools.iter().all(|p| exe_in(d, p).is_file() && runs(exe_in(d, p)));
+    // The copy installed with Raccord wins over whatever else the PC has: it is the version shipped with it.
+    let bundled = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)).filter(|d| complete(d));
+    if let Some(dir) = bundled {
+        if let Ok(mut d) = TOOL_DIR.write() { *d = Some(dir); }
+        return vec![];
+    }
     let missing: Vec<&'static str> = tools.into_iter().filter(|p| !runs(PathBuf::from(p))).collect();
-    let found = if missing.is_empty() { Some(None) } else {
-        tool_dirs().into_iter().find(|d| tools.iter().all(|p| exe_in(d, p).is_file() && runs(exe_in(d, p)))).map(Some)
-    };
+    let found = if missing.is_empty() { Some(None) } else { tool_dirs().into_iter().find(|d| complete(d)).map(Some) };
     match found {
         Some(dir) => {
             if let Ok(mut d) = TOOL_DIR.write() { *d = dir; }
