@@ -5,6 +5,12 @@ Logiciel de montage vidéo natif pour Windows (Rust, egui). Il a besoin de `ffmp
 un bandeau l’indique au-dessus de l’aperçu. Après l’installation, cliquez sur « Vérifier » : les miniatures, formes
 d’onde et images de l’aperçu se rechargent.
 
+## Télécharger
+
+**[Télécharger Raccord.exe](https://github.com/Ven0os/raccord/releases/latest/download/Raccord.exe)** (Windows 64 bits).
+Installez ensuite ffmpeg une seule fois avec `winget install ffmpeg`. L’application n’est pas signée : si Windows
+l’arrête, cliquez sur « Informations complémentaires », puis « Exécuter quand même ».
+
 ## Lancer
 
 Double-cliquez sur `Raccord.exe`. Pour ouvrir directement un projet : glissez son fichier `.json` sur la fenêtre,

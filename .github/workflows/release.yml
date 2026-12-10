@@ -1,0 +1,33 @@
+name: Release
+
+# Pushing a version tag (v1.2.3) builds Raccord.exe on Windows and publishes it as a download.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Update Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+
+      - name: Build
+        env:
+          # Links the C runtime in, so the exe starts on a PC without the Visual C++ redistributable.
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --profile dist --locked
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          Copy-Item target/dist/raccord.exe Raccord.exe
+          gh release create $env:GITHUB_REF_NAME Raccord.exe --verify-tag --title "Raccord $env:GITHUB_REF_NAME" --notes-file .github/release-notes.md
