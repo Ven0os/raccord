@@ -1,24 +1,21 @@
-Logiciel de montage vidéo pour Windows 10 et 11 (64 bits) et macOS 11 ou plus.
 
-## Installer
+## Mettre à jour
 
-Téléchargez **Raccord-Setup.exe** ci-dessous et double-cliquez dessus. Il installe en une fois Raccord et tout ce
-qu’il lui faut, ffmpeg compris, avec un raccourci sur le bureau et dans le menu Démarrer.
+Vous avez Raccord 0.1.2 ou plus ? Cliquez sur **« Mettre à jour »** en haut à droite de Raccord : rien à
+télécharger ici. En 0.1.1, téléchargez la version ci-dessous une dernière fois.
 
-L’application n’est pas signée. Si Windows affiche « Windows a protégé votre ordinateur », cliquez sur
-« Informations complémentaires », puis sur « Exécuter quand même ».
+## Première installation
 
-## Mac
+La dernière version reste téléchargeable ci-dessous :
 
-Téléchargez **Raccord-macOS.dmg**, ouvrez-le et glissez Raccord sur le dossier Applications (ffmpeg inclus). L’application n’est
-pas signée par Apple : si macOS refuse de l’ouvrir, allez dans Réglages Système, Confidentialité et sécurité, puis
-« Ouvrir quand même » (ou : `xattr -dr com.apple.quarantine /Applications/Raccord.app`).
+- **Windows** (10 et 11, 64 bits) : **Raccord-Setup.exe**. Si Windows affiche « Windows a protégé votre
+  ordinateur », cliquez sur « Informations complémentaires », puis « Exécuter quand même ».
+- **Mac** (macOS 11 ou plus) : **Raccord-macOS.dmg**, glissez Raccord sur Applications. Si macOS refuse de l’ouvrir :
+  Réglages Système, Confidentialité et sécurité, « Ouvrir quand même ».
 
-Pour piloter Raccord avec une IA (MCP), voir le
-[mode d’emploi](https://github.com/Ven0os/raccord#lien-ia-mcp).
+ffmpeg est inclus dans les deux.
 
 ---
 
-Raccord est livré avec [ffmpeg](https://ffmpeg.org) 9.1 (build « essentials » de
-[gyan.dev](https://www.gyan.dev/ffmpeg/builds/)), distribué sous licence GPL v3 (sur Mac : builds de [martin-riedl.de](https://ffmpeg.martin-riedl.de)) ; la licence est copiée dans le dossier
-d’installation et le code source est disponible sur [ffmpeg.org](https://ffmpeg.org/download.html).
+ffmpeg 9.1 ([gyan.dev](https://www.gyan.dev/ffmpeg/builds/) sur Windows, [martin-riedl.de](https://ffmpeg.martin-riedl.de)
+sur Mac), licence GPL v3 ; code source sur [ffmpeg.org](https://ffmpeg.org/download.html).

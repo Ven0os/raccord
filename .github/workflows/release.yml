@@ -85,12 +85,14 @@ jobs:
           (cd dist && ditto -c -k --keepParent Raccord.app Raccord-macOS.zip)
 
       - name: Make the disk image
+        timeout-minutes: 10
         run: |
           # The usual Mac install window: Raccord beside a shortcut to Applications, drag one onto the other.
           mkdir -p dmg
           cp -R dist/Raccord.app dmg/
           ln -s /Applications dmg/Applications
-          hdiutil create -volname Raccord -srcfolder dmg -ov -format UDZO dist/Raccord-macOS.dmg
+          # hdiutil is sometimes busy on CI runners: a few tries.
+          for i in 1 2 3; do hdiutil create -volname Raccord -srcfolder dmg -ov -format UDZO dist/Raccord-macOS.dmg && break; sleep 5; done
           hdiutil verify dist/Raccord-macOS.dmg
 
       - name: Publish
@@ -149,4 +151,6 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create $env:GITHUB_REF_NAME dist/Raccord-Setup.exe --verify-tag --title "Raccord $env:GITHUB_REF_NAME" --notes-file .github/release-notes.md
+        run: |
+          Get-Content NOUVEAUTES.md, .github/release-notes.md -Encoding utf8 | Set-Content notes.md -Encoding utf8
+          gh release create $env:GITHUB_REF_NAME dist/Raccord-Setup.exe --verify-tag --title "Raccord $env:GITHUB_REF_NAME" --notes-file notes.md

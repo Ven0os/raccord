@@ -8,7 +8,7 @@ use crate::model::ShapeKind;
 pub enum Cmd {
     Import, Open, Save, SaveAs, New, Export, Record, Still, PlayPause, GoStart, GoEnd, Split, SplitAll, TrimStart, TrimEnd,
     Delete, RippleDelete, Duplicate, Copy, Paste, Undo, Redo, Marker, MarkIn, MarkOut, ClearInOut, Freeze, Reverse, Detach,
-    Grid, Snap, FitTimeline, VideoTrack, AudioTrack, Help, Lien, Lift, Extract, PasteAttrs, GoIn, GoOut, Update,
+    Grid, Snap, FitTimeline, VideoTrack, AudioTrack, Help, Lien, Lift, Extract, PasteAttrs, GoIn, GoOut, Update, Notes,
     Title(usize), Shape(ShapeKind), Transition(TransitionKind), TransitionAll(TransitionKind), Effect(EffectPreset),
 }
 
@@ -65,6 +65,7 @@ pub fn entries() -> Vec<Entry> {
         e(Cmd::PasteAttrs, "Coller les attributs", "Ctrl+Alt+V", icon::COPY, "effets cadrage opacite son appliquer"),
         e(Cmd::GoIn, "Aller au point d’entrée", "Maj+I", icon::PREV_MARK, "debut in"),
         e(Cmd::GoOut, "Aller au point de sortie", "Maj+O", icon::NEXT_MARK, "fin out"),
+        e(Cmd::Notes, "Nouveautés de cette version", "", icon::INFO, "patch note changelog version mise a jour"),
         e(Cmd::Update, "Rechercher une mise à jour", "", icon::UPDATE, "version nouvelle telecharger installer"),
         e(Cmd::TrimStart, "Couper le début jusqu’à la tête de lecture", "Q", icon::CUT, "raccourcir rogner resserrer"),
         e(Cmd::TrimEnd, "Couper la fin jusqu’à la tête de lecture", "W", icon::CUT, "raccourcir rogner resserrer"),
@@ -157,6 +158,7 @@ impl App {
             Cmd::Lift => self.lift_extract(false),
             Cmd::Extract => self.lift_extract(true),
             Cmd::PasteAttrs => self.paste_attributes(),
+            Cmd::Notes => self.notes_open = true,
             Cmd::GoIn => self.go_to_mark(false),
             Cmd::GoOut => self.go_to_mark(true),
             Cmd::Update => if self.update.is_some() { self.start_update() } else {

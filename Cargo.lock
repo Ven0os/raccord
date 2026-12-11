@@ -3232,11 +3232,12 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "raccord"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "ab_glyph",
  "eframe",
  "image",
+ "raw-window-handle",
  "rayon",
  "rfd",
  "rodio",

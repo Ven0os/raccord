@@ -68,6 +68,22 @@ fn legacy_autosave_path() -> PathBuf { local_base().join("Montage").join("autosa
 
 /// Length of the recent projects list.
 const RECENT_MAX: usize = 8;
+/// What this version adds and fixes, shown once after an update (NOUVEAUTES.md, also the release notes).
+pub const PATCH_NOTES: &str = include_str!("../NOUVEAUTES.md");
+/// Last version whose notes were shown.
+fn seen_path() -> PathBuf { local_base().join(APP_NAME).join("version_vue.txt") }
+
+/// The notes as (section title, items); lines that are neither a "## " title nor a "- " item are skipped.
+pub fn parse_notes(s: &str) -> Vec<(String, Vec<String>)> {
+    let mut v: Vec<(String, Vec<String>)> = vec![];
+    for l in s.lines().map(str::trim) {
+        if let Some(t) = l.strip_prefix("## ") { v.push((t.to_string(), vec![])); }
+        else if let (Some(i), Some(last)) = (l.strip_prefix("- "), v.last_mut()) { last.1.push(i.to_string()); }
+    }
+    v.retain(|(_, items)| !items.is_empty());
+    v
+}
+
 fn recents_path() -> PathBuf { local_base().join(APP_NAME).join("recents.json") }
 fn load_recents() -> Vec<PathBuf> {
     let mut v: Vec<PathBuf> = std::fs::read_to_string(recents_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
@@ -649,6 +665,10 @@ pub struct App {
     inspector_scroll: Option<f32>,
     shot: Option<Shot>,
     help_open: bool,
+    /// Windows 10 (no system-drawn border): Raccord draws the window outline itself.
+    outline: bool,
+    /// Window of the version's new features.
+    notes_open: bool,
     /// Level meter: shown peaks (they fall slowly), left and right.
     vu: [f32; 2],
     /// Required programs found missing at the last check, and whether the user asked for that check.
@@ -739,7 +759,7 @@ impl App {
             thumbs: HashMap::new(), waves: HashMap::new(), media_failed: HashSet::new(), assets_pending: HashSet::new(), drag: None, toasts, library,
             project_path: None, autosave: autosave && !no_state, autosave_due: None, unsaved_autosave: false, importing: 0, dialog_open: false,
             export: None, export_settings: ExportSettings::default(), rec_panel: false, rec: None, mics: None,
-            rec_opts: RecordOptions { region: None, fps: 30, cursor: true, microphone: None }, freezing: false, zoom: PreviewZoom::Fit, grid: shot.as_ref().is_some_and(|a| a.grid), inspector_scroll: shot.as_ref().and_then(|a| a.scroll), shot: shot_state, help_open: false, vu: [0.0; 2],
+            rec_opts: RecordOptions { region: None, fps: 30, cursor: true, microphone: None }, freezing: false, zoom: PreviewZoom::Fit, grid: shot.as_ref().is_some_and(|a| a.grid), inspector_scroll: shot.as_ref().and_then(|a| a.scroll), shot: shot_state, help_open: false, outline: false, notes_open: false, vu: [0.0; 2],
             missing_tools: vec![], tools_recheck: false, update: None, updating: false, shuttle: None, auto_queue: vec![], auto_add: true,
             recents: if no_state { vec![] } else { load_recents() }, open_recents: false,
             no_state, link: None, ai_enabled: true, ai_log: vec![], ai_last: None, ai_queue: vec![], lien_open: false, palette: Default::default(), preview_drag: None,
@@ -754,6 +774,7 @@ impl App {
                 Some("ffmpeg") => app.missing_tools = vec!["ffmpeg", "ffprobe"],
                 Some("update") => app.update = Some(crate::update::Release { version: "0.2.0".into(), url: None }),
                 Some("help") => app.help_open = true,
+                Some("notes") => app.notes_open = true,
                 Some("lien") => app.lien_open = true,
                 Some("palette") => { app.open_palette(); app.palette.query = "fondu".into(); }
                 Some("recents") => {
@@ -763,6 +784,12 @@ impl App {
                 }
                 _ => {}
             }
+        }
+        // First start of this version: show what it brings, once.
+        if !is_shot && !app.no_state && std::fs::read_to_string(seen_path()).ok().as_deref().map(str::trim) != Some(env!("CARGO_PKG_VERSION")) {
+            app.notes_open = true;
+            if let Some(d) = seen_path().parent() { let _ = std::fs::create_dir_all(d); }
+            let _ = std::fs::write(seen_path(), env!("CARGO_PKG_VERSION"));
         }
         app.project_path = path.filter(|_| !is_shot);
         if app.missing_tools.is_empty() { app.check_tools(false); }
@@ -1661,7 +1688,7 @@ impl App {
         if k(Modifiers::NONE, Key::Home) { self.play = None; self.seek(0.0); }
         if k(Modifiers::NONE, Key::End) { self.play = None; self.seek(self.project.duration()); }
         if k(Modifiers::NONE, Key::Escape) {
-            if self.help_open { self.help_open = false; } else if self.lien_open { self.lien_open = false; } else { self.selected = None; }
+            if self.notes_open { self.notes_open = false; } else if self.help_open { self.help_open = false; } else if self.lien_open { self.lien_open = false; } else { self.selected = None; }
         }
     }
 
@@ -1742,6 +1769,7 @@ impl App {
                 }
             }).response.on_hover_text("Images par seconde");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if cfg!(windows) { window_buttons(ui); ui.add_space(6.0); }
                 if theme::button(ui, Some(icon::EXPORT), "Exporter", true, true).on_hover_text("Exporter la vidéo (Ctrl+E)").clicked() { self.start_export(); }
                 if let Some(u) = self.update.clone() {
                     let label = if self.updating { "Mise à jour…".to_string() } else { format!("Mettre à jour ({})", u.version) };
@@ -2150,6 +2178,56 @@ impl App {
         if start { self.start_recording(); }
     }
 
+    /// Borderless window (Windows): the pointer near an edge or corner resizes it.
+    fn resize_edges(&self, ctx: &Context) {
+        use egui::{CursorIcon as C, ResizeDirection as D};
+        if ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)) { return; }
+        let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else { return };
+        let r = ctx.content_rect();
+        let m = 5.0;
+        let (l, rt, t, b) = (p.x - r.left() < m, r.right() - p.x < m, p.y - r.top() < m, r.bottom() - p.y < m);
+        let d = match (l, rt, t, b) {
+            (true, _, true, _) => (D::NorthWest, C::ResizeNorthWest),
+            (_, true, true, _) => (D::NorthEast, C::ResizeNorthEast),
+            (true, _, _, true) => (D::SouthWest, C::ResizeSouthWest),
+            (_, true, _, true) => (D::SouthEast, C::ResizeSouthEast),
+            (true, ..) => (D::West, C::ResizeWest),
+            (_, true, ..) => (D::East, C::ResizeEast),
+            (_, _, true, _) => (D::North, C::ResizeNorth),
+            (_, _, _, true) => (D::South, C::ResizeSouth),
+            _ => return,
+        };
+        ctx.set_cursor_icon(d.1);
+        if ctx.input(|i| i.pointer.primary_pressed()) { ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(d.0)); }
+    }
+
+    fn notes_window(&mut self, ctx: &Context) {
+        if !self.notes_open { return; }
+        let mut close = false;
+        egui::Modal::new(Id::new("notes_modal")).frame(egui::Frame::new().fill(theme::BG2).corner_radius(CornerRadius::same(12)).inner_margin(20).stroke(Stroke::new(1.0, theme::BORDER))).show(ctx, |ui| {
+            ui.set_width(480.0);
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(icon::UPDATE).font(theme::icon_font(18.0)).color(theme::ACCENT));
+                ui.label(egui::RichText::new(format!("Nouveautés de Raccord {}", env!("CARGO_PKG_VERSION"))).font(theme::semibold(18.0)));
+            });
+            for (title, items) in parse_notes(PATCH_NOTES) {
+                ui.add_space(theme::S2);
+                ui.label(egui::RichText::new(title).font(theme::semibold(14.0)).color(theme::ACCENT_HI));
+                for it in items {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.label(egui::RichText::new("•").color(theme::ACCENT));
+                        ui.label(egui::RichText::new(it).color(theme::TEXT));
+                    });
+                }
+            }
+            ui.add_space(theme::S3);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if theme::button(ui, None, "Fermer", true, true).clicked() { close = true; }
+            });
+        });
+        if close { self.notes_open = false; }
+    }
+
     fn help_window(&mut self, ctx: &Context) {
         if !self.help_open { return; }
         let mut close = false;
@@ -2272,7 +2350,27 @@ impl eframe::App for App {
             }
         }
     }
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        // Windows places a maximized borderless window a few pixels past the screen edges (where the
+        // frame would be): the interface is drawn inside the visible part.
+        let over = ui.ctx().input(|i| {
+            let v = i.viewport();
+            if cfg!(windows) && v.maximized == Some(true) { v.outer_rect.map_or(0.0, |r| (-r.min.x).max(0.0)) } else { 0.0 }
+        });
+        if over > 0.0 {
+            ui.painter().rect_filled(ui.max_rect(), CornerRadius::ZERO, theme::BG1);
+            let r = ui.max_rect().shrink(over);
+            let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(r));
+            inner.set_clip_rect(r);
+            self.ui_body(&mut inner, frame);
+        } else {
+            self.ui_body(ui, frame);
+        }
+    }
+}
+
+impl App {
+    fn ui_body(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let before = self.project.clone();
         self.drain(&ctx);
@@ -2301,7 +2399,20 @@ impl eframe::App for App {
         let playing = self.play.is_some();
         self.preview.update(&ctx, &self.project, self.playhead, playing, &mut self.workers);
 
-        egui::Panel::top("top").frame(theme::panel_frame(theme::BG1, 8)).show(ui, |ui| self.top_bar(ui));
+        if cfg!(windows) { self.resize_edges(&ctx); }
+        if self.outline && !ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+            ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, Id::new("window_outline")))
+                .rect_stroke(ctx.content_rect(), CornerRadius::ZERO, Stroke::new(1.0, theme::BORDER), egui::StrokeKind::Inside);
+        }
+        egui::Panel::top("top").frame(theme::panel_frame(theme::BG1, 8)).show(ui, |ui| {
+            if cfg!(windows) {
+                // The empty part of the bar moves the window; a double click maximizes it.
+                let bar = ui.interact(ui.max_rect().expand(8.0), Id::new("title_drag"), egui::Sense::click_and_drag());
+                if bar.double_clicked() { let m = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false)); ui.ctx().send_viewport_cmd(egui::ViewportCommand::Maximized(!m)); }
+                else if bar.drag_started() { ui.ctx().send_viewport_cmd(egui::ViewportCommand::StartDrag); }
+            }
+            self.top_bar(ui)
+        });
         egui::Panel::bottom("timeline").resizable(true).default_size(310.0).frame(theme::panel_frame(theme::BG1, 6)).show(ui, |ui| {
             let fps = self.project.fps.max(1);
             let evs = self.timeline.show(ui, &mut self.project, timeline::Input {
@@ -2364,6 +2475,7 @@ impl eframe::App for App {
         self.export_dialog(&ctx);
         self.recorder_panel(&ctx);
         self.help_window(&ctx);
+        self.notes_window(&ctx);
         self.lien_window(&ctx);
         self.palette_window(&ctx);
         self.toasts.show(&ctx, 16.0);
@@ -2402,19 +2514,65 @@ pub fn parse_shot_args(args: &[String]) -> Option<ShotArgs> {
 /// Smallest window: every panel keeps its controls on screen.
 const MIN_WINDOW: [f32; 2] = [1000.0, 640.0];
 
+/// Minimize, maximize and close, drawn like the rest of the bar (Windows, borderless window).
+fn window_buttons(ui: &mut egui::Ui) {
+    let ctx = ui.ctx().clone();
+    let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+    // Segoe Fluent glyphs: close, restore / maximize, minimize.
+    let items = [("\u{E8BB}", "Fermer", true), (if max { "\u{E923}" } else { "\u{E922}" }, if max { "Restaurer" } else { "Agrandir" }, false), ("\u{E921}", "Réduire", false)];
+    for (i, (g, tip, danger)) in items.into_iter().enumerate() {
+        let (r, resp) = ui.allocate_exact_size(vec2(38.0, 30.0), egui::Sense::click());
+        let h = ctx.animate_bool_with_time(resp.id, resp.hovered(), 0.1);
+        let bg = if danger { theme::DANGER } else { theme::BG3 };
+        ui.painter().rect_filled(r, CornerRadius::same(theme::R_SM), bg.gamma_multiply(h));
+        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, g, theme::icon_font(10.0), if danger && h > 0.5 { theme::TEXT } else { theme::TEXT_DIM.lerp_to_gamma(theme::TEXT, h) });
+        if resp.on_hover_text(tip).clicked() {
+            ctx.send_viewport_cmd(match i { 0 => egui::ViewportCommand::Close, 1 => egui::ViewportCommand::Maximized(!max), _ => egui::ViewportCommand::Minimized(true) });
+        }
+    }
+}
+
+/// Windows 11: rounded corners and a border in Raccord's colour for the borderless window, drawn by
+/// the system (older Windows ignores the request and keeps square corners).
+#[cfg(windows)]
+fn round_corners(cc: &eframe::CreationContext) -> bool {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    #[link(name = "dwmapi")]
+    unsafe extern "system" { fn DwmSetWindowAttribute(hwnd: isize, attr: u32, value: *const std::ffi::c_void, size: u32) -> i32; }
+    let Ok(h) = cc.window_handle() else { return false };
+    let RawWindowHandle::Win32(w) = h.as_raw() else { return false };
+    let hwnd = w.hwnd.get();
+    // DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND; DWMWA_BORDER_COLOR as 0x00BBGGRR.
+    let round: u32 = 2;
+    let b = theme::BORDER;
+    let border: u32 = u32::from(b.r()) | u32::from(b.g()) << 8 | u32::from(b.b()) << 16;
+    // SAFETY: valid window handle from eframe, values are u32 as the API expects.
+    unsafe {
+        let ok = DwmSetWindowAttribute(hwnd, 33, (&raw const round).cast(), 4) == 0;
+        DwmSetWindowAttribute(hwnd, 34, (&raw const border).cast(), 4);
+        ok
+    }
+}
+
 pub fn run() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     let shot = parse_shot_args(&args);
     let size = shot.as_ref().and_then(|s| s.size).map_or(WINDOW_SIZE, |[w, h]| [w.max(MIN_WINDOW[0]), h.max(MIN_WINDOW[1])]);
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_title(APP_NAME).with_app_id(APP_NAME).with_inner_size(size).with_min_inner_size(MIN_WINDOW)
-            .with_drag_and_drop(true).with_icon(Arc::new(theme::app_icon(64))),
+            .with_drag_and_drop(true).with_icon(Arc::new(theme::app_icon(64)))
+            // Windows: Raccord draws its own title bar in its colours (see `window_frame`).
+            .with_decorations(!cfg!(windows)),
         ..Default::default()
     };
     // `Raccord.exe projet.json` (« Ouvrir avec », or a project dropped on the program) opens that project.
     let open = if shot.is_some() { None } else { args.iter().skip(1).map(PathBuf::from).find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")) && p.is_file()) };
     eframe::run_native(APP_NAME, options, Box::new(move |cc| {
+        #[cfg(windows)]
+        let rounded = round_corners(cc);
         let mut app = App::new(&cc.egui_ctx, shot);
+        #[cfg(windows)]
+        { app.outline = !rounded; }
         // Screenshots of the « Lien IA » window show a live link too.
         if app.shot.is_none() || app.lien_open { app.start_link(&cc.egui_ctx); }
         if let Some(p) = open { app.open_project(p); }
@@ -2520,6 +2678,13 @@ mod tests {
         assert_eq!(tr(1, 1).map(|t| (t.kind, t.duration)), Some((TransitionKind::Radial, 0.5)));
         assert!(tr(1, 2).is_none() && tr(1, 3).is_none() && tr(0, 0).is_none());
         assert_eq!(p.transitions().len(), 2);
+    }
+
+    #[test]
+    fn patch_notes_parse() {
+        let n = parse_notes("## Ajouts\n\n- a\n- b\n## Corrections\n## Vide\ntexte\n");
+        assert_eq!(n, vec![("Ajouts".to_string(), vec!["a".to_string(), "b".to_string()])]);
+        assert!(!parse_notes(PATCH_NOTES).is_empty());
     }
 
     #[test]
