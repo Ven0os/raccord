@@ -12,8 +12,8 @@ Si Windows affiche « Windows a protégé votre ordinateur » (l’application n
 « Informations complémentaires », puis « Exécuter quand même ».
 
 **Mac** (macOS 11 ou plus, puces Apple et Intel) :
-**[Télécharger Raccord-macOS.zip](https://github.com/Ven0os/raccord/releases/latest/download/Raccord-macOS.zip)**,
-ouvrez-le et glissez Raccord dans Applications. ffmpeg est inclus. L’application n’est pas signée par Apple : si macOS
+**[Télécharger Raccord-macOS.dmg](https://github.com/Ven0os/raccord/releases/latest/download/Raccord-macOS.dmg)**,
+ouvrez-le et glissez Raccord sur le dossier Applications. ffmpeg est inclus. L’application n’est pas signée par Apple : si macOS
 refuse de l’ouvrir, allez dans Réglages Système, Confidentialité et sécurité, puis « Ouvrir quand même »
 (ou, dans le Terminal : `xattr -dr com.apple.quarantine /Applications/Raccord.app`).
 

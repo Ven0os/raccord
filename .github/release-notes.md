@@ -10,7 +10,7 @@ L’application n’est pas signée. Si Windows affiche « Windows a protégé v
 
 ## Mac
 
-Téléchargez **Raccord-macOS.zip**, ouvrez-le et glissez Raccord dans Applications (ffmpeg inclus). L’application n’est
+Téléchargez **Raccord-macOS.dmg**, ouvrez-le et glissez Raccord sur le dossier Applications (ffmpeg inclus). L’application n’est
 pas signée par Apple : si macOS refuse de l’ouvrir, allez dans Réglages Système, Confidentialité et sécurité, puis
 « Ouvrir quand même » (ou : `xattr -dr com.apple.quarantine /Applications/Raccord.app`).
 

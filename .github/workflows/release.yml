@@ -4,7 +4,8 @@ name: Release
 # (Apple silicon and Intel in one), then publishes both as downloads.
 on:
   push:
-    tags: ["v*"]
+    # "mac-v1.2.3" rebuilds only the Mac downloads of release v1.2.3.
+    tags: ["v*", "mac-v*"]
 
 permissions:
   contents: write
@@ -18,6 +19,7 @@ jobs:
   mac:
     # Runs after the Windows job, so a Mac failure never stops the Windows release.
     needs: build
+    if: ${{ !failure() && !cancelled() }}
     runs-on: macos-latest
     env:
       # Static ffmpeg 9.1 builds for each Mac processor, checked against their SHA-256.
@@ -53,7 +55,8 @@ jobs:
 
       - name: Make Raccord.app
         run: |
-          version="${GITHUB_REF_NAME#v}"
+          rel="${GITHUB_REF_NAME#mac-}"
+          version="${rel#v}"
           app=dist/Raccord.app
           mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
           lipo -create target/aarch64-apple-darwin/dist/raccord target/x86_64-apple-darwin/dist/raccord -output "$app/Contents/MacOS/Raccord"
@@ -81,12 +84,22 @@ jobs:
           "$app/Contents/MacOS/ffprobe" -hide_banner -version | head -1
           (cd dist && ditto -c -k --keepParent Raccord.app Raccord-macOS.zip)
 
+      - name: Make the disk image
+        run: |
+          # The usual Mac install window: Raccord beside a shortcut to Applications, drag one onto the other.
+          mkdir -p dmg
+          cp -R dist/Raccord.app dmg/
+          ln -s /Applications dmg/Applications
+          hdiutil create -volname Raccord -srcfolder dmg -ov -format UDZO dist/Raccord-macOS.dmg
+          hdiutil verify dist/Raccord-macOS.dmg
+
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$GITHUB_REF_NAME" dist/Raccord-macOS.zip --clobber
+        run: gh release upload "${GITHUB_REF_NAME#mac-}" dist/Raccord-macOS.dmg dist/Raccord-macOS.zip --clobber
 
   build:
+    if: startsWith(github.ref_name, 'v')
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
