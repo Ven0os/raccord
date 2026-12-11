@@ -53,7 +53,7 @@ pub fn frame_to_image(f: &Frame) -> ColorImage {
     if f.rgba.chunks_exact(4).all(|p| p[3] == 255) { ColorImage::from_rgba_premultiplied([w, h], &f.rgba) } else { ColorImage::from_rgba_unmultiplied([w, h], &f.rgba) }
 }
 
-fn local_base() -> PathBuf { std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir) }
+fn local_base() -> PathBuf { media::data_base() }
 
 /// %LOCALAPPDATA%\Raccord\<sub> (created).
 pub fn data_dir(sub: &str) -> PathBuf {
@@ -105,8 +105,14 @@ fn stamp() -> String {
     format!("{s}")
 }
 
+#[cfg(windows)]
 fn open_path(p: &Path) { let _ = media::command("explorer").arg(p).spawn(); }
+#[cfg(windows)]
 fn reveal_path(p: &Path) { let _ = media::command("explorer").arg(format!("/select,{}", p.display())).spawn(); }
+#[cfg(not(windows))]
+fn open_path(p: &Path) { let _ = media::command("open").arg(p).spawn(); }
+#[cfg(not(windows))]
+fn reveal_path(p: &Path) { let _ = media::command("open").arg("-R").arg(p).spawn(); }
 
 /* ---------------- pure edit helpers (unit tested) ---------------- */
 
@@ -120,6 +126,42 @@ pub fn ripple_delete(p: &mut Project, id: u64) -> bool {
     }
     timeline::sort_track(p, ti);
     true
+}
+
+/// Removes the montage between `a` and `b` on every unlocked track (Premiere's lift and extract).
+/// `close`: later clips and markers move left to close the gap (extract); otherwise the gap stays (lift).
+/// Returns how many clips were removed.
+pub fn remove_range(p: &mut Project, a: f64, b: f64, close: bool) -> usize {
+    if b <= a { return 0; }
+    let eps = 1e-6;
+    let mut n = 0;
+    for ti in 0..p.tracks.len() {
+        if p.tracks[ti].locked { continue; }
+        // Cut at both ends, so every clip is wholly inside or wholly outside the range.
+        for t in [a, b] {
+            let ids: Vec<u64> = p.tracks[ti].clips.iter().filter(|c| c.start < t - eps && c.end() > t + eps).map(|c| c.id).collect();
+            for id in ids { p.split(id, t); }
+        }
+        let before = p.tracks[ti].clips.len();
+        p.tracks[ti].clips.retain(|c| !(c.start >= a - eps && c.end() <= b + eps));
+        n += before - p.tracks[ti].clips.len();
+        if close { for c in &mut p.tracks[ti].clips { if c.start >= b - eps { c.start = (c.start - (b - a)).max(0.0); } } }
+        timeline::sort_track(p, ti);
+    }
+    if close {
+        p.markers.retain(|m| *m < a || *m > b);
+        for m in &mut p.markers { if *m > b { *m -= b - a; } }
+    }
+    n
+}
+
+/// Opens a gap of `d` seconds at `t` on track `ti`: the clip under `t` is cut there and everything
+/// from `t` on moves right (Premiere's insert edit).
+pub fn insert_gap(p: &mut Project, ti: usize, t: f64, d: f64) {
+    let eps = 1e-6;
+    if let Some(id) = p.tracks[ti].clips.iter().find(|c| c.start < t - eps && c.end() > t + eps).map(|c| c.id) { p.split(id, t); }
+    for c in &mut p.tracks[ti].clips { if c.start >= t - eps { c.start += d; } }
+    timeline::sort_track(p, ti);
 }
 
 /// Track name for a new track of this kind: V3, A3...
@@ -331,7 +373,7 @@ pub const EXPORT_PRESETS: [(&str, &str, Format, u32, Quality); 6] = [
 /// Keyboard shortcuts shown in the help window (key, action).
 pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+K", "chercher une action par son nom et la lancer"),
-    ("Espace / K / L / J", "lecture-pause / pause / lecture / recul d’une seconde"),
+    ("Espace / K / J / L", "lecture-pause / pause / lecture arrière / avant (appuyez encore : 2×, 4×, 8×)"),
     ("S / Maj+S", "scinder le clip / scinder toutes les pistes"),
     ("Q / W", "couper le début / la fin du clip jusqu’à la tête de lecture et resserrer"),
     ("Suppr / Maj+Suppr", "supprimer / supprimer et resserrer la piste"),
@@ -342,7 +384,10 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Coin haut d’un clip", "glisser : fondu d’entrée (à gauche) ou de sortie (à droite)"),
     ("Image dans l’aperçu", "clic : sélectionner · glisser : déplacer (Maj : sans aimant) · coin : agrandir"),
     ("F", "arrêt sur image (2 s)"),
-    ("I / O · Maj+X", "début / fin de la partie à exporter · tout exporter"),
+    ("I / O · Maj+X", "point d’entrée / de sortie · effacer les deux"),
+    ("Maj+I / Maj+O", "aller au point d’entrée / de sortie"),
+    ("; / '", "retirer entre entrée et sortie (garder le trou) / extraire (refermer)"),
+    ("Ctrl+Alt+V", "coller les attributs du clip copié : effets, cadrage, opacité, son"),
     ("M / Maj+M · , / .", "ajouter / retirer un marqueur · marqueur précédent / suivant"),
     ("Flèche haut / bas", "point de montage précédent / suivant"),
     ("Flèches (Maj : une seconde)", "une image en arrière / en avant"),
@@ -403,6 +448,11 @@ pub enum Done {
     Recorded(Result<PathBuf, String>),
     /// Programs that cannot be run (ffmpeg, ffprobe).
     Tools(Vec<&'static str>),
+    /// Answer of the update check.
+    /// (asked by the user, answer).
+    Update(bool, Result<Option<crate::update::Release>, String>),
+    /// The update was downloaded and its installer started (or it failed).
+    UpdateInstalled(Result<(), String>),
     /// Background colour read from a clip's picture: (clip, media file, colour).
     KeyColor(u64, PathBuf, Result<[u8; 3], String>),
 }
@@ -604,6 +654,15 @@ pub struct App {
     /// Required programs found missing at the last check, and whether the user asked for that check.
     missing_tools: Vec<&'static str>,
     tools_recheck: bool,
+    /// Newer release found at launch: the top bar offers to install it.
+    update: Option<crate::update::Release>,
+    updating: bool,
+    /// Playback faster than real time or backwards (J / L pressed again): speed and last clock tick.
+    shuttle: Option<(f64, Instant)>,
+    /// Media imported by the user that go to the end of the montage once read, in import order.
+    auto_queue: Vec<u64>,
+    /// Imported media go straight into the montage.
+    auto_add: bool,
     /// Projects last opened or saved, most recent first.
     recents: Vec<PathBuf>,
     /// Screenshot mode: open the recent projects menu once.
@@ -681,7 +740,7 @@ impl App {
             project_path: None, autosave: autosave && !no_state, autosave_due: None, unsaved_autosave: false, importing: 0, dialog_open: false,
             export: None, export_settings: ExportSettings::default(), rec_panel: false, rec: None, mics: None,
             rec_opts: RecordOptions { region: None, fps: 30, cursor: true, microphone: None }, freezing: false, zoom: PreviewZoom::Fit, grid: shot.as_ref().is_some_and(|a| a.grid), inspector_scroll: shot.as_ref().and_then(|a| a.scroll), shot: shot_state, help_open: false, vu: [0.0; 2],
-            missing_tools: vec![], tools_recheck: false,
+            missing_tools: vec![], tools_recheck: false, update: None, updating: false, shuttle: None, auto_queue: vec![], auto_add: true,
             recents: if no_state { vec![] } else { load_recents() }, open_recents: false,
             no_state, link: None, ai_enabled: true, ai_log: vec![], ai_last: None, ai_queue: vec![], lien_open: false, palette: Default::default(), preview_drag: None,
         };
@@ -693,6 +752,7 @@ impl App {
                 Some("record") => { app.rec_panel = true; app.mics = Some(vec![]); }
                 Some("toast") => { app.toasts.ok("Projet enregistré."); app.toasts.info("Transition ajoutée."); app.toasts.error("Import impossible : format inconnu."); }
                 Some("ffmpeg") => app.missing_tools = vec!["ffmpeg", "ffprobe"],
+                Some("update") => app.update = Some(crate::update::Release { version: "0.2.0".into(), url: None }),
                 Some("help") => app.help_open = true,
                 Some("lien") => app.lien_open = true,
                 Some("palette") => { app.open_palette(); app.palette.query = "fondu".into(); }
@@ -706,6 +766,8 @@ impl App {
         }
         app.project_path = path.filter(|_| !is_shot);
         if app.missing_tools.is_empty() { app.check_tools(false); }
+        // Never in captures or tests: they must not depend on the network.
+        if !is_shot && !app.no_state { app.workers.spawn(|| Done::Update(false, crate::update::check())); }
         app.request_media_assets();
         app
     }
@@ -731,8 +793,7 @@ impl App {
                     }
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.label(egui::RichText::new(format!("{} introuvable", self.missing_tools.join(" et "))).font(theme::semibold(13.5)).color(theme::TEXT));
-                        ui.label(egui::RichText::new("Sans ffmpeg, Raccord ne peut ni importer, ni lire les vidéos, ni exporter. Installez-le (winget install ffmpeg) \
-                            ou placez ffmpeg.exe et ffprobe.exe à côté de Raccord.exe, puis cliquez sur « Vérifier ».").small().color(theme::TEXT_DIM));
+                        ui.label(egui::RichText::new(format!("Sans ffmpeg, Raccord ne peut ni importer, ni lire les vidéos, ni exporter. {}, puis cliquez sur « Vérifier ».", media::INSTALL_HINT)).small().color(theme::TEXT_DIM));
                     });
                 });
             });
@@ -792,9 +853,29 @@ impl App {
     }
 
     fn toggle_play(&mut self) {
-        if self.play.is_some() { self.pause(); } else { self.start_play(); }
+        if self.play.is_some() || self.shuttle.is_some() { self.pause(); } else { self.start_play(); }
     }
-    fn pause(&mut self) { if self.play.is_some() { self.playhead = self.time(); self.play = None; } }
+    fn pause(&mut self) {
+        self.shuttle = None;
+        if self.play.is_some() { self.playhead = self.time(); self.play = None; }
+    }
+
+    /// J (backwards) and L (forwards), like Premiere: each press in the same direction doubles the
+    /// speed, up to 8×; the other key turns back at normal speed. Above 1× and backwards the picture
+    /// runs without sound.
+    fn shuttle_key(&mut self, dir: f64) {
+        let cur = match self.shuttle { Some((r, _)) => r, None if self.play.is_some() => 1.0, None => 0.0 };
+        let next = if cur * dir > 0.0 { (cur.abs() * 2.0).min(8.0) * dir } else { dir };
+        self.pause();
+        if next == 1.0 {
+            self.start_play();
+        } else {
+            if next < 0.0 && self.playhead <= 1e-3 { self.playhead = self.project.duration(); }
+            if next > 0.0 && self.playhead >= self.project.duration() - 1e-3 { self.playhead = 0.0; }
+            self.shuttle = Some((next, Instant::now()));
+        }
+        if next != 1.0 { self.toasts.info(format!("Lecture {}{}×", if next < 0.0 { "arrière " } else { "" }, next.abs())); }
+    }
 
     fn seek(&mut self, t: f64) {
         self.playhead = t.max(0.0);
@@ -805,6 +886,7 @@ impl App {
         let f = self.fps() as f64;
         let t = ((self.time() + dt) * f).round() / f;
         self.play = None;
+        self.shuttle = None;
         self.seek(t);
     }
 
@@ -871,6 +953,98 @@ impl App {
         self.project.tracks[ti].clips.push(c);
         timeline::sort_track(&mut self.project, ti);
         self.mark();
+    }
+
+    /// Ctrl+Alt+V: gives the selected clip the look and sound settings of the copied clip.
+    fn paste_attributes(&mut self) {
+        let Some((_, src)) = self.clipboard.clone() else { self.toasts.info("Copiez d’abord un clip (Ctrl+C)."); return };
+        let Some((ti, ci)) = self.selected.and_then(|id| find_clip(&self.project, id)) else { self.toasts.info("Sélectionnez le clip qui reçoit les attributs."); return };
+        if self.track_locked(ti) { return; }
+        let c = &mut self.project.tracks[ti].clips[ci];
+        let d = c.duration();
+        c.effects = src.effects.clone();
+        (c.scale, c.x, c.y, c.opacity, c.rotation) = (src.scale, src.x, src.y, src.opacity, src.rotation);
+        c.motion = src.motion.clone();
+        c.volume = src.volume;
+        (c.fade_in, c.fade_out) = (src.fade_in.min(d / 2.0), src.fade_out.min(d / 2.0));
+        (c.denoise, c.normalize, c.bass, c.treble) = (src.denoise, src.normalize, src.bass, src.treble);
+        self.mark();
+        self.toasts.ok("Attributs collés : effets, cadrage, opacité et son.");
+    }
+
+    /// ; (lift) and ' (extract): removes what lies between the in and out points on every unlocked track.
+    fn lift_extract(&mut self, close: bool) {
+        if self.project.mark_in.is_none() && self.project.mark_out.is_none() { self.toasts.info("Placez d’abord un point d’entrée (I) et de sortie (O)."); return; }
+        let Some((a, b)) = self.project.in_out() else { return };
+        let n = remove_range(&mut self.project, a, b, close);
+        if n == 0 { self.toasts.info("Rien à retirer entre l’entrée et la sortie."); return; }
+        self.project.mark_in = None;
+        self.project.mark_out = None;
+        self.selected = None;
+        self.play = None;
+        self.shuttle = None;
+        self.seek(a);
+        self.mark();
+        self.toasts.ok(if close { format!("{n} clip(s) extrait(s), le trou est refermé.") } else { format!("{n} clip(s) retiré(s).") });
+    }
+
+    fn go_to_mark(&mut self, out: bool) {
+        match if out { self.project.mark_out } else { self.project.mark_in } {
+            Some(t) => { self.play = None; self.shuttle = None; self.seek(t); }
+            None => self.toasts.info(if out { "Aucun point de sortie (O)." } else { "Aucun point d’entrée (I)." }),
+        }
+    }
+
+    /// Track a media goes to: V1 (the bottom video track) or A1, unlocked.
+    fn media_track(&self, mid: u64) -> Option<usize> {
+        let m = self.project.media(mid)?;
+        let want = if m.kind == MediaType::Audio { TrackKind::Audio } else { TrackKind::Video };
+        let tracks = &self.project.tracks;
+        if want == TrackKind::Video { tracks.iter().rposition(|t| t.kind == want && !t.locked) } else { tracks.iter().position(|t| t.kind == want && !t.locked) }
+    }
+
+    /// + on a media card: inserts it at the playhead, pushing the rest of the track to the right.
+    fn insert_media(&mut self, mid: u64) {
+        let Some(m) = self.project.media(mid).cloned() else { return };
+        let Some(ti) = self.media_track(mid) else { self.toasts.info("Aucune piste libre pour ce média."); return };
+        let d = if m.kind == MediaType::Image { 5.0 } else { m.duration };
+        if d <= 0.0 { self.toasts.error("Durée du média inconnue."); return; }
+        let t = self.time();
+        insert_gap(&mut self.project, ti, t, d);
+        self.add_media_clip(mid, ti, t);
+    }
+
+    /// Imports chosen by the user: they also go to the end of the montage when that option is on.
+    fn import_user(&mut self, paths: Vec<PathBuf>) {
+        let ids = self.import(paths);
+        if self.auto_add { self.auto_queue.extend(ids); }
+    }
+
+    /// Adds the media read so far to the montage, keeping the order of the import.
+    fn flush_auto_queue(&mut self) {
+        while let Some(&id) = self.auto_queue.first() {
+            if self.project.media(id).is_none() {
+                if self.importing > 0 { break; }
+                self.auto_queue.remove(0);
+                continue;
+            }
+            self.auto_queue.remove(0);
+            self.append_media(id);
+        }
+    }
+
+    fn start_update(&mut self) {
+        let Some(u) = self.update.clone() else { return };
+        if self.updating { return; }
+        if cfg!(windows) && u.url.is_none() { self.toasts.error("Cette version n’a pas d’installateur : téléchargez-la sur GitHub."); return; }
+        self.updating = true;
+        self.toasts.info(format!("Téléchargement de Raccord {}…", u.version));
+        #[cfg(windows)]
+        if !std::env::current_exe().ok().and_then(|e| e.parent().map(crate::update::installed_copy)).unwrap_or(false) {
+            self.toasts.info("Copie portable : la version installée sera mise à jour et s’ouvrira à sa place.");
+        }
+        let url = u.url.unwrap_or_default();
+        self.workers.spawn(move || Done::UpdateInstalled(crate::update::install(&url)));
     }
 
     /// Q / W: trims the selected clip (or the one under the playhead) to the playhead and closes the gap.
@@ -955,13 +1129,9 @@ impl App {
     }
 
     fn append_media(&mut self, mid: u64) {
-        let Some(m) = self.project.media(mid) else { return };
-        let want = if m.kind == MediaType::Audio { TrackKind::Audio } else { TrackKind::Video };
-        let tracks = &self.project.tracks;
         // V1 = last video track (bottom); A1 = first audio track.
-        let ti = if want == TrackKind::Video { tracks.iter().rposition(|t| t.kind == want && !t.locked) } else { tracks.iter().position(|t| t.kind == want && !t.locked) };
-        if let Some(ti) = ti {
-            let end = tracks[ti].clips.iter().map(Clip::end).fold(0.0, f64::max);
+        if let Some(ti) = self.media_track(mid) {
+            let end = self.project.tracks[ti].clips.iter().map(Clip::end).fold(0.0, f64::max);
             self.add_media_clip(mid, ti, end);
         }
     }
@@ -1046,13 +1216,17 @@ impl App {
         if self.selected.is_some_and(|id| find_clip(&self.project, id).is_none()) { self.selected = None; }
     }
 
-    fn import(&mut self, paths: Vec<PathBuf>) {
+    /// Starts reading the files; returns the ids their media will have.
+    fn import(&mut self, paths: Vec<PathBuf>) -> Vec<u64> {
+        let mut ids = vec![];
         for p in paths {
             let id = self.project.new_id();
             self.importing += 1;
             self.workers.probe(p, id);
+            ids.push(id);
         }
         self.mark();
+        ids
     }
 
     /* ---- markers ---- */
@@ -1299,8 +1473,10 @@ impl App {
                         Err(e) => {
                             let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                             self.toasts.error(format!("Import impossible ({name}) : {e}"));
+                            self.auto_queue.retain(|q| *q != id);
                         }
                     }
+                    self.flush_auto_queue();
                 }
                 Done::Thumb(id, path, r) => self.on_asset(ctx, id, false, &path, r),
                 Done::Wave(id, path, r) => self.on_asset(ctx, id, true, &path, r),
@@ -1308,7 +1484,7 @@ impl App {
                 Done::Dialog(kind, paths) => {
                     self.dialog_open = false;
                     match kind {
-                        DialogKind::Import => if !paths.is_empty() { self.import(paths) },
+                        DialogKind::Import => if !paths.is_empty() { self.import_user(paths) },
                         DialogKind::Open => if let Some(p) = paths.into_iter().next() { self.open_project(p) },
                         DialogKind::SaveAs => if let Some(p) = paths.into_iter().next() {
                             let p = if p.extension().is_none() { p.with_extension("json") } else { p };
@@ -1353,6 +1529,23 @@ impl App {
                     Err(e) => self.toasts.error(format!("Capture impossible : {e}")),
                 },
                 Done::Mics(m) => self.mics = Some(m),
+                Done::Update(asked, r) => match r {
+                    Ok(Some(u)) => {
+                        if asked { self.toasts.ok(format!("Raccord {} est disponible : bouton « Mettre à jour » en haut.", u.version)); }
+                        self.update = Some(u);
+                    }
+                    Ok(None) => if asked { self.toasts.ok(format!("Raccord {} est à jour.", env!("CARGO_PKG_VERSION"))); },
+                    Err(e) => if asked { self.toasts.error(e); },
+                },
+                Done::UpdateInstalled(r) => {
+                    self.updating = false;
+                    match r {
+                        // The installer replaces Raccord and starts the new version: quit now.
+                        Ok(()) if cfg!(windows) => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                        Ok(()) => {}
+                        Err(e) => self.toasts.error(e),
+                    }
+                }
                 Done::Tools(v) => {
                     if v.is_empty() && (self.tools_recheck || !self.missing_tools.is_empty()) {
                         self.toasts.ok("ffmpeg trouvé : tout est prêt.");
@@ -1386,7 +1579,7 @@ impl App {
                 Done::Recorded(r) => {
                     self.rec = None;
                     match r {
-                        Ok(p) => { self.toasts.ok("Enregistrement ajouté aux médias."); self.import(vec![p]); self.library.tab = Tab::Medias; }
+                        Ok(p) => { self.toasts.ok("Enregistrement ajouté aux médias."); self.import_user(vec![p]); self.library.tab = Tab::Medias; }
                         Err(e) => self.toasts.error(format!("Enregistrement : {e}")),
                     }
                 }
@@ -1398,15 +1591,19 @@ impl App {
         if ctx.egui_wants_keyboard_input() { return; }
         let mut copy = false;
         let mut paste = false;
+        let mut paste_attrs = false;
         ctx.input_mut(|i| {
+            let alt = i.modifiers.alt;
             i.events.retain(|e| match e {
                 Event::Copy => { copy = true; false }
+                Event::Paste(_) if alt => { paste_attrs = true; false }
                 Event::Paste(_) => { paste = true; false }
                 _ => true,
             })
         });
         if copy { self.copy(ctx); }
         if paste { self.paste(); }
+        if paste_attrs || ctx.input_mut(|i| i.consume_key(Modifiers::COMMAND | Modifiers::ALT, Key::V)) { self.paste_attributes(); }
         let k = |m: Modifiers, key: Key| ctx.input_mut(|i| i.consume_key(m, key));
         if k(Modifiers::COMMAND, Key::K) { self.open_palette(); }
         if k(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z) || k(Modifiers::COMMAND, Key::Y) { self.redo(); }
@@ -1423,8 +1620,10 @@ impl App {
         if k(Modifiers::COMMAND, Key::E) { self.start_export(); }
         if k(Modifiers::NONE, Key::Space) { self.toggle_play(); }
         if k(Modifiers::NONE, Key::K) { self.pause(); }
-        if k(Modifiers::NONE, Key::L) { if self.play.is_none() { self.start_play(); } }
-        if k(Modifiers::NONE, Key::J) { self.step(-1.0); }
+        if k(Modifiers::NONE, Key::L) { self.shuttle_key(1.0); }
+        if k(Modifiers::NONE, Key::J) { self.shuttle_key(-1.0); }
+        if k(Modifiers::NONE, Key::Semicolon) { self.lift_extract(false); }
+        if k(Modifiers::NONE, Key::Quote) { self.lift_extract(true); }
         if k(Modifiers::SHIFT, Key::S) { self.split_everything(); }
         if k(Modifiers::NONE, Key::S) { self.split(); }
         if k(Modifiers::NONE, Key::Q) { self.ripple_trim_at(true); }
@@ -1441,6 +1640,8 @@ impl App {
         if k(Modifiers::NONE, Key::ArrowUp) { self.jump_edit(false); }
         if k(Modifiers::NONE, Key::ArrowDown) { self.jump_edit(true); }
         if k(Modifiers::NONE, Key::F) { self.freeze_frame(); }
+        if k(Modifiers::SHIFT, Key::I) { self.go_to_mark(false); }
+        if k(Modifiers::SHIFT, Key::O) { self.go_to_mark(true); }
         if k(Modifiers::NONE, Key::I) { self.set_in_out(false, self.time()); }
         if k(Modifiers::NONE, Key::O) { self.set_in_out(true, self.time()); }
         if k(Modifiers::SHIFT, Key::X) { self.clear_in_out(); }
@@ -1542,6 +1743,13 @@ impl App {
             }).response.on_hover_text("Images par seconde");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if theme::button(ui, Some(icon::EXPORT), "Exporter", true, true).on_hover_text("Exporter la vidéo (Ctrl+E)").clicked() { self.start_export(); }
+                if let Some(u) = self.update.clone() {
+                    let label = if self.updating { "Mise à jour…".to_string() } else { format!("Mettre à jour ({})", u.version) };
+                    let tip = if cfg!(windows) { "Télécharger et installer la nouvelle version, puis relancer Raccord" } else { "Ouvrir la page de la nouvelle version" };
+                    let r = theme::button(ui, Some(icon::UPDATE), &label, false, !self.updating).on_hover_text(tip);
+                    ui.painter().circle_filled(r.rect.right_top() + vec2(-5.0, 5.0), 3.5, theme::SUCCESS);
+                    if r.clicked() { self.start_update(); }
+                }
                 if theme::icon_button_ex(ui, icon::INFO, "Raccourcis clavier (F1)", 30.0, self.help_open, true).clicked() { self.help_open ^= true; }
                 let ai_busy = self.ai_last.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
                 let tip = match (&self.link, self.ai_enabled) {
@@ -1694,6 +1902,8 @@ impl App {
                 A::Record => if self.rec.is_some() { self.stop_recording() } else { self.open_recorder() },
                 A::RemoveMedia(id) => self.remove_media(id),
                 A::AppendMedia(id) => self.append_media(id),
+                A::InsertMedia(id) => self.insert_media(id),
+                A::ToggleAutoAdd => self.auto_add ^= true,
                 A::Drag(p) => self.drag = Some(p),
                 A::ApplyTransition(k) => self.apply_transition(None, k),
                 A::ApplyTransitionAll(k) => self.apply_transition_all(k),
@@ -2073,7 +2283,7 @@ impl eframe::App for App {
         // A dropped project (.json) opens; everything else is imported.
         let (projects, media): (Vec<PathBuf>, Vec<PathBuf>) = dropped.into_iter().partition(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("json")));
         if let Some(p) = projects.into_iter().next() { self.open_project(p); }
-        if !media.is_empty() { self.import(media); }
+        if !media.is_empty() { self.import_user(media); }
         let hovering_files = ctx.input(|i| !i.raw.hovered_files.is_empty());
 
         // Playback clock.
@@ -2081,6 +2291,12 @@ impl eframe::App for App {
             let t = self.time();
             let end = self.project.duration();
             if t >= end { self.play = None; self.playhead = end; } else { self.playhead = t; ctx.request_repaint(); }
+        }
+        if let Some((rate, last)) = self.shuttle {
+            let now = Instant::now();
+            let end = self.project.duration();
+            let t = self.playhead + rate * now.duration_since(last).as_secs_f64();
+            if t <= 0.0 || t >= end { self.playhead = t.clamp(0.0, end); self.shuttle = None; } else { self.playhead = t; self.shuttle = Some((rate, now)); ctx.request_repaint(); }
         }
         let playing = self.play.is_some();
         self.preview.update(&ctx, &self.project, self.playhead, playing, &mut self.workers);
@@ -2097,7 +2313,7 @@ impl eframe::App for App {
         egui::Panel::left("library").resizable(true).default_size(290.0).min_size(230.0).max_size(420.0).frame(theme::panel_frame(theme::BG1, 10)).show(ui, |ui| {
             let sel = self.selected.is_some_and(|id| find_clip(&self.project, id).is_some());
             let acts = library::show(ui, &mut self.library, library::Ctx {
-                project: &self.project, thumbs: &self.thumbs, importing: self.importing, selected_clip: sel, recording: self.rec.is_some(),
+                project: &self.project, thumbs: &self.thumbs, importing: self.importing, selected_clip: sel, recording: self.rec.is_some(), auto_add: self.auto_add,
             });
             self.handle_library(acts);
         });
@@ -2304,6 +2520,30 @@ mod tests {
         assert_eq!(tr(1, 1).map(|t| (t.kind, t.duration)), Some((TransitionKind::Radial, 0.5)));
         assert!(tr(1, 2).is_none() && tr(1, 3).is_none() && tr(0, 0).is_none());
         assert_eq!(p.transitions().len(), 2);
+    }
+
+    #[test]
+    fn lift_and_extract() {
+        let mut p = Project::default();
+        p.tracks[0].clips = vec![clip(101, 0.0, 4.0), clip(102, 4.0, 4.0)];
+        p.markers = vec![1.0, 5.0, 7.0];
+        let mut lift = p.clone();
+        assert_eq!(remove_range(&mut lift, 3.0, 5.0, false), 2);
+        let spans: Vec<(f64, f64)> = lift.tracks[0].clips.iter().map(|c| (c.start, c.end())).collect();
+        assert_eq!(spans, vec![(0.0, 3.0), (5.0, 8.0)]);
+        assert_eq!(remove_range(&mut p, 3.0, 5.0, true), 2);
+        let spans: Vec<(f64, f64)> = p.tracks[0].clips.iter().map(|c| (c.start, c.end())).collect();
+        assert_eq!(spans, vec![(0.0, 3.0), (3.0, 6.0)]);
+        assert_eq!(p.markers, vec![1.0, 5.0]);
+    }
+
+    #[test]
+    fn insert_pushes_the_track() {
+        let mut p = Project::default();
+        p.tracks[0].clips = vec![clip(101, 0.0, 4.0), clip(102, 4.0, 2.0)];
+        insert_gap(&mut p, 0, 3.0, 5.0);
+        let spans: Vec<(f64, f64)> = p.tracks[0].clips.iter().map(|c| (c.start, c.end())).collect();
+        assert_eq!(spans, vec![(0.0, 3.0), (8.0, 9.0), (9.0, 11.0)]);
     }
 
     #[test]

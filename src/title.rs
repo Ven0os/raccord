@@ -8,7 +8,26 @@ use std::sync::{Mutex, OnceLock};
 /// Font names offered in the UI (Windows fonts).
 pub const FONTS: [&str; 5] = ["Arial", "Segoe UI", "Times New Roman", "Courier New", "Impact"];
 
+/// Font file used when a family is missing.
+#[cfg(not(target_os = "macos"))]
+const FALLBACK: &str = "arial.ttf";
+#[cfg(target_os = "macos")]
+const FALLBACK: &str = "Arial.ttf";
+
+/// macOS font file of family `name` in a style (Segoe UI does not exist there: Arial stands in).
+#[cfg(target_os = "macos")]
+fn font_file(name: &str, bold: bool, italic: bool) -> Option<&'static str> {
+    let files: [&str; 4] = match name {
+        "Times New Roman" => ["Times New Roman.ttf", "Times New Roman Bold.ttf", "Times New Roman Italic.ttf", "Times New Roman Bold Italic.ttf"],
+        "Courier New" => ["Courier New.ttf", "Courier New Bold.ttf", "Courier New Italic.ttf", "Courier New Bold Italic.ttf"],
+        "Impact" => ["Impact.ttf", "", "", ""],
+        _ => ["Arial.ttf", "Arial Bold.ttf", "Arial Italic.ttf", "Arial Bold Italic.ttf"],
+    };
+    Some(files[bold as usize + 2 * italic as usize]).filter(|f| !f.is_empty())
+}
+
 /// Windows font file of family `name` in a style; None when the family has no such file (Impact is regular only).
+#[cfg(not(target_os = "macos"))]
 fn font_file(name: &str, bold: bool, italic: bool) -> Option<&'static str> {
     let files: [&str; 4] = match name {
         "Segoe UI" => ["segoeui.ttf", "segoeuib.ttf", "segoeuii.ttf", "segoeuiz.ttf"],
@@ -25,8 +44,11 @@ fn load_file(file: &str) -> Option<FontArc> {
     let mut c = CACHE.get_or_init(Default::default).lock().ok()?;
     c.entry(file.to_string())
         .or_insert_with(|| {
-            let dir = std::env::var_os("WINDIR").map(std::path::PathBuf::from).unwrap_or_else(|| "C:\\Windows".into()).join("Fonts");
-            std::fs::read(dir.join(file)).ok().and_then(|d| FontArc::try_from_vec(d).ok())
+            #[cfg(target_os = "macos")]
+            let dirs = [std::path::PathBuf::from("/System/Library/Fonts/Supplemental"), std::path::PathBuf::from("/Library/Fonts")];
+            #[cfg(not(target_os = "macos"))]
+            let dirs = [std::env::var_os("WINDIR").map(std::path::PathBuf::from).unwrap_or_else(|| "C:\\Windows".into()).join("Fonts")];
+            dirs.iter().find_map(|d| std::fs::read(d.join(file)).ok()).and_then(|d| FontArc::try_from_vec(d).ok())
         })
         .clone()
 }
@@ -38,7 +60,7 @@ fn load_font(name: &str) -> Option<FontArc> { font_file(name, false, false).and_
 /// drawn by hand. Returns (font, synthetic bold, synthetic italic).
 fn title_font(name: &str, bold: bool, italic: bool) -> Option<(FontArc, bool, bool)> {
     if let Some(f) = font_file(name, bold, italic).and_then(load_file) { return Some((f, false, false)); }
-    let f = font_file(name, false, false).and_then(load_file).or_else(|| load_file("arial.ttf"))?;
+    let f = font_file(name, false, false).and_then(load_file).or_else(|| load_file(FALLBACK))?;
     Some((f, bold, italic))
 }
 

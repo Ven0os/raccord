@@ -13,6 +13,7 @@ static TOOL_DIR: std::sync::RwLock<Option<PathBuf>> = std::sync::RwLock::new(Non
 static FIRST_SEARCH: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
 
 /// A Command that never opens a console window.
+#[cfg_attr(not(windows), allow(unused_mut))]
 fn quiet(mut c: Command) -> Command {
     #[cfg(windows)]
     {
@@ -33,8 +34,25 @@ pub fn command(program: &str) -> Command {
     quiet(Command::new(dir.map_or_else(|| PathBuf::from(program), |d| exe_in(&d, program))))
 }
 
+/// How to get ffmpeg on this system, for messages.
+#[cfg(windows)]
+pub const INSTALL_HINT: &str = "Installez-le (winget install ffmpeg) ou placez ffmpeg.exe et ffprobe.exe à côté de Raccord.exe";
+#[cfg(target_os = "macos")]
+pub const INSTALL_HINT: &str = "Installez-le avec Homebrew (brew install ffmpeg)";
+#[cfg(not(any(windows, target_os = "macos")))]
+pub const INSTALL_HINT: &str = "Installez le paquet ffmpeg de votre distribution";
+
+/// Folder of Raccord's own files: %LOCALAPPDATA% on Windows, ~/Library/Application Support on macOS.
+pub fn data_base() -> PathBuf {
+    #[cfg(target_os = "macos")]
+    if let Some(h) = std::env::var_os("HOME") { return PathBuf::from(h).join("Library").join("Application Support"); }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    if let Some(h) = std::env::var_os("HOME") { return PathBuf::from(h).join(".local").join("share"); }
+    std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir)
+}
+
 /// Where ffmpeg usually is when the PATH does not list it: beside Raccord, then the usual install folders
-/// (winget links and packages, scoop, chocolatey, C:\ffmpeg).
+/// (winget links and packages, scoop, chocolatey, C:\ffmpeg; Homebrew on macOS, whose apps get a short PATH).
 fn tool_dirs() -> Vec<PathBuf> {
     let mut v = vec![];
     if let Some(d) = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf)) {
@@ -55,6 +73,7 @@ fn tool_dirs() -> Vec<PathBuf> {
     if let Some(pd) = std::env::var_os("ProgramData").map(PathBuf::from) { v.push(pd.join("chocolatey").join("bin")); }
     if let Some(pf) = std::env::var_os("ProgramFiles").map(PathBuf::from) { v.push(pf.join("ffmpeg").join("bin")); }
     v.push(PathBuf::from(r"C:\ffmpeg\bin"));
+    v.extend(["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin"].map(PathBuf::from));
     v
 }
 
@@ -95,8 +114,7 @@ pub struct Frame { pub width: u32, pub height: u32, pub rgba: Vec<u8> }
 
 /// %LOCALAPPDATA%\Montage\<sub> (created). Falls back to the system temp dir.
 pub(crate) fn app_dir(sub: &str) -> PathBuf {
-    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
-    let d = base.join("Raccord").join(sub);
+    let d = data_base().join("Raccord").join(sub);
     let _ = std::fs::create_dir_all(&d);
     d
 }
@@ -130,7 +148,7 @@ impl Drop for ChildGuard {
 
 fn spawn_err(e: std::io::Error, prog: &str) -> String {
     if e.kind() == std::io::ErrorKind::NotFound {
-        format!("{prog} est introuvable. Installez ffmpeg (winget install ffmpeg) ou placez ffmpeg.exe et ffprobe.exe à côté de Raccord.exe.")
+        format!("{prog} est introuvable. {INSTALL_HINT}.")
     } else {
         format!("Impossible de lancer {prog} : {e}")
     }

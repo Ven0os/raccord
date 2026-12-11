@@ -8,7 +8,7 @@ use crate::model::ShapeKind;
 pub enum Cmd {
     Import, Open, Save, SaveAs, New, Export, Record, Still, PlayPause, GoStart, GoEnd, Split, SplitAll, TrimStart, TrimEnd,
     Delete, RippleDelete, Duplicate, Copy, Paste, Undo, Redo, Marker, MarkIn, MarkOut, ClearInOut, Freeze, Reverse, Detach,
-    Grid, Snap, FitTimeline, VideoTrack, AudioTrack, Help, Lien,
+    Grid, Snap, FitTimeline, VideoTrack, AudioTrack, Help, Lien, Lift, Extract, PasteAttrs, GoIn, GoOut, Update,
     Title(usize), Shape(ShapeKind), Transition(TransitionKind), TransitionAll(TransitionKind), Effect(EffectPreset),
 }
 
@@ -60,6 +60,12 @@ pub fn entries() -> Vec<Entry> {
         e(Cmd::PlayPause, "Lecture / pause", "Espace", icon::PLAY, "lire jouer play"),
         e(Cmd::Split, "Scinder le clip", "S", icon::CUT, "couper diviser"),
         e(Cmd::SplitAll, "Scinder toutes les pistes", "Maj+S", icon::CUT, "couper diviser tout"),
+        e(Cmd::Lift, "Retirer entre entrée et sortie", ";", icon::DELETE, "lift lever supprimer plage garder trou"),
+        e(Cmd::Extract, "Extraire entre entrée et sortie", "'", icon::CUT, "extract supprimer plage refermer resserrer"),
+        e(Cmd::PasteAttrs, "Coller les attributs", "Ctrl+Alt+V", icon::COPY, "effets cadrage opacite son appliquer"),
+        e(Cmd::GoIn, "Aller au point d’entrée", "Maj+I", icon::PREV_MARK, "debut in"),
+        e(Cmd::GoOut, "Aller au point de sortie", "Maj+O", icon::NEXT_MARK, "fin out"),
+        e(Cmd::Update, "Rechercher une mise à jour", "", icon::UPDATE, "version nouvelle telecharger installer"),
         e(Cmd::TrimStart, "Couper le début jusqu’à la tête de lecture", "Q", icon::CUT, "raccourcir rogner resserrer"),
         e(Cmd::TrimEnd, "Couper la fin jusqu’à la tête de lecture", "W", icon::CUT, "raccourcir rogner resserrer"),
         e(Cmd::Delete, "Supprimer le clip", "Suppr", icon::DELETE, "effacer retirer"),
@@ -148,6 +154,15 @@ impl App {
             Cmd::GoEnd => { self.play = None; self.seek(self.project.duration()); }
             Cmd::Split => self.split(),
             Cmd::SplitAll => self.split_everything(),
+            Cmd::Lift => self.lift_extract(false),
+            Cmd::Extract => self.lift_extract(true),
+            Cmd::PasteAttrs => self.paste_attributes(),
+            Cmd::GoIn => self.go_to_mark(false),
+            Cmd::GoOut => self.go_to_mark(true),
+            Cmd::Update => if self.update.is_some() { self.start_update() } else {
+                self.toasts.info("Recherche d’une mise à jour…");
+                self.workers.spawn(|| Done::Update(true, crate::update::check()));
+            },
             Cmd::TrimStart => self.ripple_trim_at(true),
             Cmd::TrimEnd => self.ripple_trim_at(false),
             Cmd::Delete => self.delete_selected(false),

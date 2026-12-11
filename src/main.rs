@@ -17,6 +17,7 @@ mod recorder;
 mod subtitles;
 mod title;
 mod ui_types;
+mod update;
 
 fn main() -> eframe::Result {
     // Started by an AI app (Claude Desktop, Claude Code…): MCP server on stdin/stdout, no window.

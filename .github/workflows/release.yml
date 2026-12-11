@@ -1,6 +1,7 @@
 name: Release
 
-# Pushing a version tag (v1.2.3) builds the Raccord installer on Windows and publishes it as a download.
+# Pushing a version tag (v1.2.3) builds the Raccord installer on Windows and the Raccord app for macOS
+# (Apple silicon and Intel in one), then publishes both as downloads.
 on:
   push:
     tags: ["v*"]
@@ -14,6 +15,77 @@ env:
   FFMPEG_SHA256: b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd
 
 jobs:
+  mac:
+    # Runs after the Windows job, so a Mac failure never stops the Windows release.
+    needs: build
+    runs-on: macos-latest
+    env:
+      # Static ffmpeg 9.1 builds for each Mac processor, checked against their SHA-256.
+      FF_ARM: https://ffmpeg.martin-riedl.de/download/macos/arm64/1795207104_9.1
+      FF_INTEL: https://ffmpeg.martin-riedl.de/download/macos/amd64/1795212433_9.1
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Update Rust
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      - name: Build Raccord
+        env:
+          MACOSX_DEPLOYMENT_TARGET: "11.0"
+        run: |
+          cargo build --profile dist --locked --target aarch64-apple-darwin
+          cargo build --profile dist --locked --target x86_64-apple-darwin
+
+      - name: Get ffmpeg
+        run: |
+          get() {
+            curl -fsSL "$1/$2.zip" -o "$3.zip"
+            echo "$4  $3.zip" | shasum -a 256 -c -
+            mkdir -p "$3" && unzip -q "$3.zip" -d "$3"
+          }
+          get "$FF_ARM" ffmpeg ffmpeg-arm 1f66e9a690a7f1c9e60b012379f8869c11818d1797f45b21dbb2f2564ba61ae1
+          get "$FF_ARM" ffprobe ffprobe-arm 6ef2df5f575042923a28537ab37adf936f28bf3e7b85de23a1447ed447ec1dbd
+          get "$FF_INTEL" ffmpeg ffmpeg-intel 35b3d82cccc2c1d644d49d15f5e57eb913a08ef68f798042c90eecec62c51f1e
+          get "$FF_INTEL" ffprobe ffprobe-intel 41ca7b7cba7992e33f1da3f1bf54db8ec103a4d387b1bfac3162062e8b1074ad
+
+      - name: Make Raccord.app
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          app=dist/Raccord.app
+          mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+          lipo -create target/aarch64-apple-darwin/dist/raccord target/x86_64-apple-darwin/dist/raccord -output "$app/Contents/MacOS/Raccord"
+          lipo -create ffmpeg-arm/ffmpeg ffmpeg-intel/ffmpeg -output "$app/Contents/MacOS/ffmpeg"
+          lipo -create ffprobe-arm/ffprobe ffprobe-intel/ffprobe -output "$app/Contents/MacOS/ffprobe"
+          chmod +x "$app"/Contents/MacOS/*
+          cat > "$app/Contents/Info.plist" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>CFBundleName</key><string>Raccord</string>
+            <key>CFBundleDisplayName</key><string>Raccord</string>
+            <key>CFBundleIdentifier</key><string>io.github.ven0os.raccord</string>
+            <key>CFBundleExecutable</key><string>Raccord</string>
+            <key>CFBundlePackageType</key><string>APPL</string>
+            <key>CFBundleShortVersionString</key><string>$version</string>
+            <key>CFBundleVersion</key><string>$version</string>
+            <key>LSMinimumSystemVersion</key><string>11.0</string>
+            <key>NSHighResolutionCapable</key><true/>
+            <key>NSMicrophoneUsageDescription</key><string>Raccord enregistre le micro pendant une capture d’écran.</string>
+          </dict></plist>
+          PLIST
+          plutil -lint "$app/Contents/Info.plist"
+          codesign --force --deep -s - "$app"
+          "$app/Contents/MacOS/ffprobe" -hide_banner -version | head -1
+          (cd dist && ditto -c -k --keepParent Raccord.app Raccord-macOS.zip)
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" dist/Raccord-macOS.zip --clobber
+
   build:
     runs-on: windows-latest
     steps:

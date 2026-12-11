@@ -16,17 +16,18 @@ pub struct RecordOptions {
 }
 
 /// Encoder + muxer options. Fragmented MP4: a killed or very short recording is still readable.
-fn output_args(with_audio: bool, fps: u32) -> Vec<String> {
+fn output_args(audio: Option<&str>, fps: u32) -> Vec<String> {
     let mut a: Vec<String> = ["-map", "0:v", "-c:v", "libx264", "-preset", "ultrafast", "-crf", "23", "-pix_fmt", "yuv420p",
         "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2"].iter().map(|s| s.to_string()).collect();
     // One keyframe (= one flushed fragment) per second.
     a.extend(["-g".into(), fps.clamp(1, 60).to_string()]);
-    if with_audio { a.extend(["-map", "1:a", "-c:a", "aac", "-b:a", "160k"].iter().map(|s| s.to_string())); }
+    if let Some(m) = audio { a.extend(["-map", m, "-c:a", "aac", "-b:a", "160k"].iter().map(|s| s.to_string())); }
     a.extend(["-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-flush_packets", "1", "-f", "mp4"].iter().map(|s| s.to_string()));
     a
 }
 
 /// Full ffmpeg argument list (without the program name).
+#[cfg(not(target_os = "macos"))]
 fn args(opts: &RecordOptions, out: &Path) -> Vec<String> {
     let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-y", "-f", "gdigrab"].iter().map(|s| s.to_string()).collect();
     a.extend(["-framerate".into(), opts.fps.clamp(1, 60).to_string(), "-draw_mouse".into(), if opts.cursor { "1" } else { "0" }.into()]);
@@ -38,9 +39,36 @@ fn args(opts: &RecordOptions, out: &Path) -> Vec<String> {
     a.extend(["-i".into(), "desktop".into()]);
     let mic = opts.microphone.as_deref().map(str::trim).filter(|m| !m.is_empty());
     if let Some(m) = mic { a.extend(["-f".into(), "dshow".into(), "-i".into(), format!("audio={m}")]); }
-    a.extend(output_args(mic.is_some(), opts.fps));
+    a.extend(output_args(mic.map(|_| "1:a"), opts.fps));
     a.push(out.to_string_lossy().into_owned());
     a
+}
+
+/// macOS: AVFoundation records the main screen (and the microphone in the same input). A region is
+/// cut out after capture; the screen is captured in pixels, the region is given in points, so it is
+/// scaled by the ratio of the two (2 on Retina screens).
+#[cfg(target_os = "macos")]
+fn args(opts: &RecordOptions, out: &Path) -> Vec<String> {
+    let mic = opts.microphone.as_deref().map(str::trim).filter(|m| !m.is_empty());
+    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-y", "-f", "avfoundation"].iter().map(|s| s.to_string()).collect();
+    a.extend(["-framerate".into(), opts.fps.clamp(1, 60).to_string(), "-capture_cursor".into(), if opts.cursor { "1" } else { "0" }.into()]);
+    a.extend(["-i".into(), format!("Capture screen 0:{}", mic.unwrap_or("none"))]);
+    let mut o = output_args(mic.map(|_| "0:a"), opts.fps);
+    if let Some((x, y, w, h)) = opts.region {
+        if let Some(i) = o.iter().position(|s| s == "-vf") {
+            o[i + 1] = format!("crop=trunc({w}*iw/{sw}/2)*2:trunc({h}*iw/{sw}/2)*2:{x}*iw/{sw}:{y}*iw/{sw}", sw = screen_points_width());
+        }
+    }
+    a.extend(o);
+    a.push(out.to_string_lossy().into_owned());
+    a
+}
+
+/// Width of the main screen in points (what the window system reports), for the region ratio.
+#[cfg(target_os = "macos")]
+fn screen_points_width() -> u32 {
+    let out = std::process::Command::new("osascript").args(["-e", "tell application \"Finder\" to get bounds of window of desktop"]).output();
+    out.ok().and_then(|o| String::from_utf8_lossy(&o.stdout).split(',').nth(2).and_then(|s| s.trim().parse().ok())).unwrap_or(1440)
 }
 
 pub struct Recorder { pub out: PathBuf, child: Option<Child>, started: Instant }
@@ -90,6 +118,7 @@ impl Drop for Recorder {
 }
 
 /// Audio device names from `ffmpeg -list_devices true -f dshow -i dummy` (stderr).
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 fn parse_devices(stderr: &str) -> Vec<String> {
     let mut v = vec![];
     for l in stderr.lines() {
@@ -101,7 +130,25 @@ fn parse_devices(stderr: &str) -> Vec<String> {
     v
 }
 
+/// macOS: audio device names from `ffmpeg -f avfoundation -list_devices true -i ""` (stderr), the lines
+/// after "AVFoundation audio devices:", like `[AVFoundation indev @ 0x1] [0] MacBook Pro Microphone`.
+#[cfg(target_os = "macos")]
+pub fn list_microphones() -> Vec<String> {
+    let Ok(o) = command("ffmpeg").args(["-hide_banner", "-f", "avfoundation", "-list_devices", "true", "-i", ""]).stdin(Stdio::null()).output() else { return vec![] };
+    let err = String::from_utf8_lossy(&o.stderr);
+    let mut audio = false;
+    let mut v = vec![];
+    for l in err.lines() {
+        if l.contains("audio devices:") { audio = true; continue; }
+        if l.contains("video devices:") { audio = false; continue; }
+        if !audio { continue; }
+        if let Some(i) = l.rfind("] ") { let n = l[i + 2..].trim(); if !n.is_empty() { v.push(n.to_string()); } }
+    }
+    v
+}
+
 /// Names of dshow audio input devices (for the microphone picker).
+#[cfg(not(target_os = "macos"))]
 pub fn list_microphones() -> Vec<String> {
     match command("ffmpeg").args(["-hide_banner", "-list_devices", "true", "-f", "dshow", "-i", "dummy"]).stdin(Stdio::null()).output() {
         Ok(o) => parse_devices(&String::from_utf8_lossy(&o.stderr)),
@@ -135,7 +182,7 @@ mod tests {
     fn killed_file_is_valid() {
         // Same muxer options, fed by a synthetic source, killed without `q`.
         let out = crate::media::app_dir("tests").join("rec_kill.mp4");
-        let mut c = command("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-re", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=30"]).args(output_args(false, 30)).arg(&out)
+        let mut c = command("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-y", "-re", "-f", "lavfi", "-i", "testsrc2=s=64x64:r=30"]).args(output_args(None, 30)).arg(&out)
             .stdin(Stdio::null()).spawn().unwrap();
         std::thread::sleep(Duration::from_millis(2500));
         let _ = c.kill();

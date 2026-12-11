@@ -32,6 +32,10 @@ pub enum Action {
     Record,
     RemoveMedia(u64),
     AppendMedia(u64),
+    /// Insert at the playhead, pushing the rest of the track.
+    InsertMedia(u64),
+    /// Turn on or off: imported media go straight into the montage.
+    ToggleAutoAdd,
     Drag(DragPayload),
     ApplyTransition(TransitionKind),
     /// Same transition on every cut of the unlocked video tracks.
@@ -123,6 +127,8 @@ pub struct Ctx<'a> {
     pub importing: usize,
     pub selected_clip: bool,
     pub recording: bool,
+    /// Imported media go straight into the montage.
+    pub auto_add: bool,
 }
 
 pub fn show(ui: &mut Ui, lib: &mut Library, c: Ctx) -> Vec<Action> {
@@ -233,6 +239,8 @@ fn media_toolbar(ui: &mut Ui, lib: &mut Library, c: &Ctx, out: &mut Vec<Action>)
         let rec = theme::icon_button_ex(ui, icon::RECORD, if c.recording { "Enregistrement en cours" } else { "Enregistrer l’écran" }, 30.0, c.recording, true);
         if rec.clicked() { out.push(Action::Record); }
     });
+    let mut auto = c.auto_add;
+    if ui.checkbox(&mut auto, egui::RichText::new("Ajouter au montage à l’import").small()).on_hover_text("Chaque fichier importé est placé à la fin du montage, dans l’ordre choisi").changed() { out.push(Action::ToggleAutoAdd); }
     if c.importing > 0 {
         ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(12.0).color(theme::ACCENT)); ui.label(egui::RichText::new("Import en cours…").small().color(theme::TEXT_DIM)); });
     }
@@ -292,7 +300,7 @@ fn medias(ui: &mut Ui, lib: &mut Library, c: &Ctx, out: &mut Vec<Action>) {
         let kind = match m.kind { MediaType::Video => "Vidéo", MediaType::Audio => "Audio", MediaType::Image => "Image" };
         let info = if m.kind == MediaType::Image { format!("{kind} · {} × {}", m.width, m.height) } else { format!("{kind} · {}", fmt_dur(m.duration)) };
         let tx = th.right() + 10.0;
-        ui.painter().text(pos2(tx, rect.top() + 17.0), Align2::LEFT_CENTER, truncate(&m.name, rect.right() - tx - 34.0), theme::semibold(13.0), theme::TEXT);
+        ui.painter().text(pos2(tx, rect.top() + 17.0), Align2::LEFT_CENTER, truncate(&m.name, rect.right() - tx - 62.0), theme::semibold(13.0), theme::TEXT);
         ui.painter().text(pos2(tx, rect.top() + 35.0), Align2::LEFT_CENTER, info, FontId::proportional(11.5), theme::TEXT_DIM);
         // Remove button appears on hover.
         let br = Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), vec2(24.0, 24.0));
@@ -302,8 +310,14 @@ fn medias(ui: &mut Ui, lib: &mut Library, c: &Ctx, out: &mut Vec<Action>) {
             ui.painter().rect_filled(br, CornerRadius::same(theme::R_SM), theme::DANGER.gamma_multiply(0.25 * bh));
             ui.painter().text(br.center(), Align2::CENTER_CENTER, icon::DELETE, theme::icon_font(13.0), theme::TEXT_DIM.lerp_to_gamma(theme::DANGER, bh).gamma_multiply(h));
             if rb.clicked() { out.push(Action::RemoveMedia(m.id)); }
+            let ar = br.translate(vec2(-28.0, 0.0));
+            let ra = ui.interact(ar, Id::new(("media_add", m.id)), Sense::click()).on_hover_text("Insérer à la tête de lecture (la suite de la piste se décale)");
+            let ah = ui.ctx().animate_bool_with_time(ra.id, ra.hovered(), 0.1);
+            ui.painter().rect_filled(ar, CornerRadius::same(theme::R_SM), theme::ACCENT.gamma_multiply(0.18 + 0.3 * ah));
+            ui.painter().text(ar.center(), Align2::CENTER_CENTER, icon::ADD, theme::icon_font(13.0), theme::ACCENT_HI.gamma_multiply(h));
+            if ra.clicked() { out.push(Action::InsertMedia(m.id)); }
         }
-        let r = r.on_hover_text("Glissez sur une piste, ou double-cliquez pour l’ajouter à la fin");
+        let r = r.on_hover_text("Glissez sur une piste · double-clic : à la fin du montage · + : à la tête de lecture");
         if r.drag_started() { out.push(Action::Drag(DragPayload::Media(m.id))); }
         if r.double_clicked() { out.push(Action::AppendMedia(m.id)); }
         ui.add_space(2.0);

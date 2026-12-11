@@ -11,6 +11,15 @@ sans droits administrateur, avec un raccourci sur le bureau et dans le menu Dém
 Si Windows affiche « Windows a protégé votre ordinateur » (l’application n’est pas signée), cliquez sur
 « Informations complémentaires », puis « Exécuter quand même ».
 
+**Mac** (macOS 11 ou plus, puces Apple et Intel) :
+**[Télécharger Raccord-macOS.zip](https://github.com/Ven0os/raccord/releases/latest/download/Raccord-macOS.zip)**,
+ouvrez-le et glissez Raccord dans Applications. ffmpeg est inclus. L’application n’est pas signée par Apple : si macOS
+refuse de l’ouvrir, allez dans Réglages Système, Confidentialité et sécurité, puis « Ouvrir quand même »
+(ou, dans le Terminal : `xattr -dr com.apple.quarantine /Applications/Raccord.app`).
+
+Quand une nouvelle version sort, un bouton « Mettre à jour » apparaît en haut à droite. Sous Windows, il télécharge et
+installe la mise à jour, puis relance Raccord ; sur Mac, il ouvre la page de téléchargement.
+
 ## Lancer
 
 Ouvrez Raccord depuis le bureau ou le menu Démarrer. Pour ouvrir directement un projet : glissez son fichier `.json` sur la fenêtre,
@@ -138,6 +147,10 @@ Liste complète dans l’application : bouton « i » de la barre du haut ou F1.
 | Touche | Action |
 | --- | --- |
 | Ctrl+K | palette de commandes |
+| J / K / L | lecture arrière / pause / avant ; J ou L encore : 2×, 4×, 8× |
+| Maj+I / Maj+O | aller au point d’entrée / de sortie |
+| ; / ' | retirer entre entrée et sortie / extraire en refermant le trou |
+| Ctrl+Alt+V | coller les attributs du clip copié |
 | Espace / K / L / J | lecture-pause / pause / lecture / recul d’une seconde |
 | S / Maj+S | scinder le clip / scinder toutes les pistes |
 | Q / W | couper le début / la fin du clip jusqu’à la tête de lecture et resserrer |
@@ -187,3 +200,6 @@ des projets récents dans `%LOCALAPPDATA%\Raccord\recents.json`.
 Variables d’environnement pour les tests : `RACCORD_SANS_ETAT=1` (ni sauvegarde automatique ni projets récents, lus ou
 écrits) et `RACCORD_LIEN_PORT=47899` (le lien IA de la fenêtre et du pont utilise ce port seulement, pour ne jamais
 toucher la fenêtre de travail).
+
+La version Mac embarque la police [Material Icons](https://github.com/google/material-design-icons) de Google
+(licence Apache 2.0, copiée dans `assets/`).

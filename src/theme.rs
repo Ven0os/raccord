@@ -6,6 +6,7 @@ use eframe::egui::{
     self, Align2, Color32, Context, CornerRadius, FontFamily, FontId, Id, Margin, Pos2, Rect, Response, Sense, Shadow, Stroke, StrokeKind, TextStyle, Ui,
     Vec2, pos2, vec2,
 };
+#[cfg(not(target_os = "macos"))]
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -50,6 +51,7 @@ pub const S4: f32 = 16.0;
 /* ---------------- icons (Segoe Fluent Icons / MDL2 codepoints, verified on a contact sheet) ---------------- */
 
 /// The icon palette: a few glyphs are kept for later screens (the test checks them all).
+#[cfg(not(target_os = "macos"))]
 #[cfg_attr(not(test), allow(dead_code))]
 pub mod icon {
     pub const PLAY: &str = "\u{E768}";
@@ -105,16 +107,98 @@ pub mod icon {
     pub const EYEDROPPER: &str = "\u{EF3C}";
     pub const GRID: &str = "\u{F0E2}";
     pub const LINK: &str = "\u{E71B}";
+    pub const UPDATE: &str = "\u{E895}";
 
     /// Every icon the UI draws with the "icons" family (checked by a test).
     pub const ALL: &[&str] = &[
         PLAY, PAUSE, SKIP_BACK, SKIP_FWD, CUT, DELETE, UNDO, REDO, SAVE, OPEN, NEW, IMPORT, EXPORT, RECORD, STOP, CAMERA, VIDEO, PHOTO, MUSIC, MIC,
         ZOOM_IN, ZOOM_OUT, FIT, EYE, EYE_OFF, LOCK, UNLOCK, VOLUME, MUTE, ADD, REMOVE, CLOSE, FLAG, TEXT, SHAPES, EFFECTS, TRANSITIONS, SETTINGS,
-        COPY, CHEVRON_DOWN, CHEVRON_RIGHT, FOLDER, CHECK, INFO, WARNING, PREV_MARK, NEXT_MARK, RECENT, SEARCH, CROP, EYEDROPPER, GRID, LINK,
+        COPY, CHEVRON_DOWN, CHEVRON_RIGHT, FOLDER, CHECK, INFO, WARNING, PREV_MARK, NEXT_MARK, RECENT, SEARCH, CROP, EYEDROPPER, GRID, LINK, UPDATE,
     ];
 }
 
+/// Same names as `icon`, Material Icons codepoints: the macOS build draws them with the bundled font.
+#[cfg(any(target_os = "macos", test))]
+#[cfg_attr(not(test), allow(dead_code))]
+pub mod icon_mac {
+    pub const PLAY: &str = "\u{E037}";
+    pub const PAUSE: &str = "\u{E034}";
+    pub const SKIP_BACK: &str = "\u{E045}";
+    pub const SKIP_FWD: &str = "\u{E044}";
+    pub const CUT: &str = "\u{E14E}";
+    pub const DELETE: &str = "\u{E92E}";
+    pub const UNDO: &str = "\u{E166}";
+    pub const REDO: &str = "\u{E15A}";
+    pub const SAVE: &str = "\u{E161}";
+    pub const OPEN: &str = "\u{E2C8}";
+    pub const RECENT: &str = "\u{E889}";
+    pub const NEW: &str = "\u{E89C}";
+    pub const IMPORT: &str = "\u{E2C4}";
+    pub const EXPORT: &str = "\u{E2C6}";
+    pub const RECORD: &str = "\u{E061}";
+    pub const STOP: &str = "\u{E047}";
+    pub const CAMERA: &str = "\u{E412}";
+    pub const VIDEO: &str = "\u{E02C}";
+    pub const PHOTO: &str = "\u{E3F4}";
+    pub const MUSIC: &str = "\u{E405}";
+    pub const MIC: &str = "\u{E029}";
+    pub const ZOOM_IN: &str = "\u{E8FF}";
+    pub const ZOOM_OUT: &str = "\u{E900}";
+    pub const FIT: &str = "\u{EA10}";
+    pub const EYE: &str = "\u{E8F4}";
+    pub const EYE_OFF: &str = "\u{E8F5}";
+    pub const LOCK: &str = "\u{E897}";
+    pub const UNLOCK: &str = "\u{E898}";
+    pub const VOLUME: &str = "\u{E050}";
+    pub const MUTE: &str = "\u{E04F}";
+    pub const ADD: &str = "\u{E145}";
+    pub const REMOVE: &str = "\u{E15B}";
+    pub const CLOSE: &str = "\u{E5CD}";
+    pub const FLAG: &str = "\u{E153}";
+    pub const TEXT: &str = "\u{E264}";
+    pub const SHAPES: &str = "\u{E574}";
+    pub const EFFECTS: &str = "\u{E65F}";
+    pub const TRANSITIONS: &str = "\u{E915}";
+    pub const SETTINGS: &str = "\u{E8B8}";
+    pub const COPY: &str = "\u{E14D}";
+    pub const CHEVRON_DOWN: &str = "\u{E5CF}";
+    pub const CHEVRON_RIGHT: &str = "\u{E5CC}";
+    pub const FOLDER: &str = "\u{E2C7}";
+    pub const CHECK: &str = "\u{E5CA}";
+    pub const INFO: &str = "\u{E88F}";
+    pub const WARNING: &str = "\u{F083}";
+    pub const PREV_MARK: &str = "\u{E5CB}";
+    pub const NEXT_MARK: &str = "\u{E5CC}";
+    pub const SEARCH: &str = "\u{E8B6}";
+    pub const CROP: &str = "\u{E3BE}";
+    pub const EYEDROPPER: &str = "\u{E3B8}";
+    pub const GRID: &str = "\u{E3EC}";
+    pub const LINK: &str = "\u{E157}";
+    pub const UPDATE: &str = "\u{E8D7}";
+    pub const ALL: &[&str] = &[
+        PLAY, PAUSE, SKIP_BACK, SKIP_FWD, CUT, DELETE, UNDO, REDO, SAVE, OPEN, NEW, IMPORT, EXPORT, RECORD, STOP, CAMERA, VIDEO, PHOTO, MUSIC, MIC, ZOOM_IN, ZOOM_OUT, FIT, EYE, EYE_OFF, LOCK, UNLOCK, VOLUME, MUTE, ADD, REMOVE, CLOSE, FLAG, TEXT, SHAPES, EFFECTS, TRANSITIONS, SETTINGS, COPY, CHEVRON_DOWN, CHEVRON_RIGHT, FOLDER, CHECK, INFO, WARNING, PREV_MARK, NEXT_MARK, RECENT, SEARCH, CROP, EYEDROPPER, GRID, LINK, UPDATE,
+    ];
+}
+#[cfg(target_os = "macos")]
+pub use icon_mac as icon;
+
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub const ICON_FONT_FILES: [&str; 2] = ["SegoeIcons.ttf", "segmdl2.ttf"];
+/// Icon font of the macOS build (Material Icons, Apache 2.0): macOS has no Segoe icons.
+#[cfg(any(target_os = "macos", test))]
+pub const MAC_ICONS: &[u8] = include_bytes!("../assets/MaterialIcons-Regular.ttf");
+
+/// UI font files tried in order: regular, semibold, symbols.
+#[cfg(windows)]
+const UI_FONTS: [&[&str]; 3] = [&[r"C:\Windows\Fonts\segoeui.ttf"], &[r"C:\Windows\Fonts\seguisb.ttf"], &[r"C:\Windows\Fonts\seguisym.ttf"]];
+#[cfg(target_os = "macos")]
+const UI_FONTS: [&[&str]; 3] = [
+    &["/System/Library/Fonts/Supplemental/Arial Unicode.ttf", "/Library/Fonts/Arial Unicode.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf"],
+    &["/System/Library/Fonts/Supplemental/Arial Bold.ttf"],
+    &["/System/Library/Fonts/Apple Symbols.ttf"],
+];
+#[cfg(not(any(windows, target_os = "macos")))]
+const UI_FONTS: [&[&str]; 3] = [&["/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"], &["/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"], &[]];
 
 pub fn icons_family() -> FontFamily { FontFamily::Name("icons".into()) }
 pub fn icon_font(size: f32) -> FontId { FontId::new(size, icons_family()) }
@@ -124,17 +208,19 @@ pub fn semibold(size: f32) -> FontId { FontId::new(size, FontFamily::Name("semib
 
 pub fn setup(ctx: &Context) {
     let mut fonts = egui::FontDefinitions::default();
-    let dir = Path::new(r"C:\Windows\Fonts");
-    let mut load = |name: &str, file: &str| -> bool {
-        match std::fs::read(dir.join(file)) {
-            Ok(b) => { fonts.font_data.insert(name.into(), Arc::new(egui::FontData::from_owned(b))); true }
-            Err(_) => false,
+    let mut load = |name: &str, files: &[&str]| -> bool {
+        match files.iter().find_map(|f| std::fs::read(f).ok()) {
+            Some(b) => { fonts.font_data.insert(name.into(), Arc::new(egui::FontData::from_owned(b))); true }
+            None => false,
         }
     };
-    let ui_ok = load("segoeui", "segoeui.ttf");
-    let sb_ok = load("segoeui_sb", "seguisb.ttf");
-    let sym_ok = load("seguisym", "seguisym.ttf");
-    let ic_ok = ICON_FONT_FILES.iter().any(|f| load("icons", f));
+    let ui_ok = load("segoeui", UI_FONTS[0]);
+    let sb_ok = load("segoeui_sb", UI_FONTS[1]);
+    let sym_ok = load("seguisym", UI_FONTS[2]);
+    #[cfg(not(target_os = "macos"))]
+    let ic_ok = { let dir = Path::new(r"C:\Windows\Fonts"); ICON_FONT_FILES.iter().any(|f| load("icons", &[&dir.join(f).to_string_lossy()])) };
+    #[cfg(target_os = "macos")]
+    let ic_ok = { fonts.font_data.insert("icons".into(), Arc::new(egui::FontData::from_static(MAC_ICONS))); true };
     let prop = fonts.families.entry(FontFamily::Proportional).or_default();
     let mut i = 0;
     if ui_ok { prop.insert(i, "segoeui".into()); i += 1; }
@@ -573,6 +659,15 @@ pub fn app_icon(size: u32) -> egui::IconData {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every icon of the macOS table exists in the bundled font.
+    #[test]
+    fn mac_icons_exist() {
+        use ab_glyph::Font;
+        let f = ab_glyph::FontRef::try_from_slice(MAC_ICONS).unwrap();
+        assert_eq!(icon_mac::ALL.len(), icon::ALL.len());
+        for s in icon_mac::ALL { for c in s.chars() { assert!(f.glyph_id(c).0 != 0, "icône Mac manquante : U+{:04X}", c as u32); } }
+    }
 
     /// Every icon used by the UI exists in the icon font.
     #[test]
