@@ -512,7 +512,7 @@ pub fn tools() -> Vec<Value> {
                     "duration": { "type": "number", "exclusiveMinimum": 0 }, "track": { "type": "string" } }),
             &["shape"], false),
         tool("new_project", "Nouveau projet",
-            "Remplace le montage ouvert par un projet vide (1920 × 1080, 30 i/s). Le montage remplacé reste récupérable par undo.",
+            "Remplace le montage ouvert par un projet vide, au format des réglages de base (1920 × 1080, 30 i/s par défaut). Le montage remplacé reste récupérable par undo.",
             json!({}), &[], false),
         tool("open_project", "Ouvrir un projet",
             "Ouvre un projet Raccord (.json) à la place du montage ouvert.",
