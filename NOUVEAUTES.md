@@ -1,5 +1,7 @@
 ## Ajouts
 
-- Fenêtre « Nouveautés » à l’ouverture après chaque mise à jour (aussi dans la palette, Ctrl+K).
-- Mac : installation par image disque (.dmg), glisser Raccord sur Applications.
-- Windows : barre de titre, contour et coins arrondis aux couleurs de Raccord.
+- Titres animés : frappe lettre par lettre, lettres une à une, lignes une à une, compteur.
+- Titres : coins arrondis, bordure, étiquette, coches, halo lumineux, espacement des lettres.
+- Modèles « Bulle de message » et « Liste cochée ».
+- Import d’un dossier d’images numérotées comme une seule vidéo.
+- Lien IA : ajout de pistes, de formes, nouveau projet et ouverture d’un projet.

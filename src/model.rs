@@ -43,7 +43,54 @@ pub struct Title {
     pub bold: bool,
     #[serde(default)]
     pub italic: bool,
+    /// Box corners, rounded by this radius (project pixels).
+    #[serde(default)]
+    pub radius: f32,
+    /// Box border colour (alpha 0 = none) and width in project pixels.
+    #[serde(default)]
+    pub border: [u8; 4],
+    #[serde(default)]
+    pub border_width: f32,
+    /// Small heading drawn above the text inside the box, like « VOUS ».
+    #[serde(default)]
+    pub label: String,
+    #[serde(default = "label_cyan")]
+    pub label_color: [u8; 4],
+    /// A green check disc before each line (lists of steps).
+    #[serde(default)]
+    pub bullets: bool,
+    /// Text that writes itself or lines that appear one by one.
+    #[serde(default)]
+    pub anim: Option<TextAnim>,
+    /// Soft light halo of the text colour around the letters, 0..1.
+    #[serde(default)]
+    pub glow: f32,
+    /// Extra space between letters, project pixels.
+    #[serde(default)]
+    pub spacing: f32,
 }
+
+/// How the text of a title appears over time (seconds from the clip start).
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct TextAnim {
+    pub kind: AnimKind,
+    /// When the animation starts.
+    #[serde(default)]
+    pub start: f32,
+    /// Typewriter: time to type the whole text. Lines: time between two lines.
+    pub duration: f32,
+    /// Typewriter: a blinking cursor after the last letter.
+    #[serde(default)]
+    pub cursor: bool,
+    /// Moment drawn (set for one picture, never saved); None draws the finished text.
+    #[serde(default, skip_serializing)]
+    pub at: Option<f32>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum AnimKind { Typewriter, Lines, Letters, Counter }
+
+fn label_cyan() -> [u8; 4] { [96, 205, 255, 255] }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum TextAlign { Left, #[default] Center, Right }
@@ -54,7 +101,18 @@ fn one_f32() -> f32 { 1.0 }
 impl Title {
     pub fn new(content: &str) -> Self {
         Title { content: content.into(), outline: 0.0, outline_color: [0, 0, 0, 255], shadow: false, size: 96.0, color: [255; 4], background: [0; 4], font: "Arial".into(),
-            align: TextAlign::Center, bold: false, italic: false }
+            align: TextAlign::Center, bold: false, italic: false, radius: 0.0, border: [0; 4], border_width: 0.0, label: String::new(),
+            label_color: label_cyan(), bullets: false, anim: None, glow: 0.0, spacing: 0.0 }
+    }
+
+    /// True when the picture changes during the clip.
+    pub fn animated(&self) -> bool { self.anim.is_some() }
+
+    /// This title as drawn `t` seconds after its clip starts (rounded to `fps` so pictures can be cached).
+    pub fn at(&self, t: f64, fps: f64) -> Title {
+        let mut c = self.clone();
+        if let Some(a) = &mut c.anim { a.at = Some(((t * fps).round() / fps.max(1.0)) as f32); }
+        c
     }
 }
 

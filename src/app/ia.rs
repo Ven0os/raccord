@@ -233,6 +233,63 @@ impl App {
             }
             "save_project" => self.ai_save(a),
             "export_video" => self.ai_export(a),
+            "add_track" => {
+                let kind = match opt_str(a, "kind")? { Some("video") => TrackKind::Video, Some("audio") => TrackKind::Audio, _ => return Err("kind : video ou audio.".into()) };
+                let ti = crate::app::add_track(&mut self.project, kind);
+                self.mark();
+                let name = self.project.tracks[ti].name.clone();
+                Ok((format!("piste {name} ajoutée"), json!({ "track": name })))
+            }
+            "set_track" => {
+                let ti = self.ai_track(a, "track")?.ok_or("track manquant.")?;
+                let name = self.project.tracks[ti].name.clone();
+                if a.get("remove").and_then(Value::as_bool) == Some(true) {
+                    crate::app::remove_track(&mut self.project, ti)?;
+                    if self.selected.is_some_and(|id| find_clip(&self.project, id).is_none()) { self.selected = None; }
+                    self.mark();
+                    return Ok((format!("piste {name} supprimée"), json!({ "removed": name })));
+                }
+                let t = &mut self.project.tracks[ti];
+                if let Some(v) = a.get("muted").and_then(Value::as_bool) { t.muted = v; }
+                if let Some(v) = a.get("hidden").and_then(Value::as_bool) { t.hidden = v; }
+                if let Some(v) = a.get("locked").and_then(Value::as_bool) { t.locked = v; }
+                let out = json!({ "track": name, "muted": t.muted, "hidden": t.hidden, "locked": t.locked });
+                self.mark();
+                Ok((format!("piste {name} réglée"), out))
+            }
+            "add_shape" => {
+                let kind = match opt_str(a, "shape")?.map(folded).as_deref() {
+                    Some("rectangle") => ShapeKind::Rectangle, Some("ellipse") => ShapeKind::Ellipse,
+                    Some("fleche") => ShapeKind::Arrow, Some("surbrillance") => ShapeKind::Highlight,
+                    _ => return Err("shape : Rectangle, Ellipse, Fleche ou Surbrillance.".into()),
+                };
+                let ti = match self.ai_track(a, "track")? { Some(ti) => ti, None => self.overlay_track().ok_or("Aucune piste vidéo libre : elles sont verrouillées.")? };
+                if self.project.tracks[ti].kind != TrackKind::Video { return Err("Une forme va sur une piste vidéo.".into()); }
+                self.ai_editable(ti)?;
+                let start = opt_time(a, "start")?.unwrap_or(self.time());
+                let dur = opt_num(a, "duration")?.unwrap_or(4.0);
+                if !(dur > 0.0) { return Err("duration : durée positive attendue.".into()); }
+                let id = self.project.new_id();
+                let mut c = Clip { id, out: dur.min(3600.0), shape: Some(Shape::new(kind)), ..Default::default() };
+                c.start = self.project.free_start(ti, start, c.duration(), None);
+                sanitize(&mut c, self.fps(), None);
+                self.project.tracks[ti].clips.push(c);
+                timeline::sort_track(&mut self.project, ti);
+                self.selected = Some(id);
+                self.mark();
+                Ok((format!("forme {} ajoutée", kind.label()), self.placed(id)))
+            }
+            "new_project" => {
+                self.new_project();
+                Ok(("nouveau projet".into(), json!({ "ok": true })))
+            }
+            "open_project" => {
+                let p = std::path::PathBuf::from(opt_str(a, "path")?.ok_or("path manquant.")?.trim());
+                if !p.is_file() { return Err(format!("Fichier introuvable : {}", p.display())); }
+                crate::app::load_project(&p)?;
+                self.open_project(p.clone());
+                Ok((format!("projet {} ouvert", p.display()), json!({ "file": p })))
+            }
             _ => Err(format!("Outil inconnu : {name}.")),
         }
     }

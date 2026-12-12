@@ -507,6 +507,7 @@ impl Preview {
         for (_, c) in &layers {
             let wants = self.want_cpu.contains(&c.id);
             if let Some(title) = &c.title {
+                let title = &title.at(t - c.start, p.fps as f64);
                 let ok = self.titles.get(&c.id).is_some_and(|e| &e.0 == title && e.1 == tw && e.2 == th) && (!wants || self.cpu.contains_key(&c.id));
                 if !ok && !self.titles_inflight.contains(&c.id) {
                     self.titles_inflight.insert(c.id);
@@ -638,6 +639,7 @@ impl Preview {
         let (tw, th) = title_size(p);
         let layers_ok = layers_at(p, t).into_iter().all(|(_, c)| {
             if let Some(title) = &c.title {
+                let title = &title.at(t - c.start, p.fps as f64);
                 return self.titles.get(&c.id).is_some_and(|e| &e.0 == title && e.1 == tw && e.2 == th);
             }
             if let Some(s) = &c.shape {

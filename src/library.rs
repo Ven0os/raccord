@@ -76,6 +76,31 @@ pub fn title_presets() -> Vec<TitlePreset> {
     quote.size = 64.0;
     quote.align = TextAlign::Right;
     quote.shadow = true;
+    let mut bubble = Title::new("Ajoute un titre, un fondu et prépare l’export.");
+    bubble.font = "Segoe UI".into();
+    bubble.size = 40.0;
+    bubble.color = [235, 245, 255, 255];
+    bubble.background = [10, 18, 40, 225];
+    bubble.border = [96, 205, 255, 255];
+    bubble.border_width = 3.0;
+    bubble.radius = 26.0;
+    bubble.align = TextAlign::Left;
+    bubble.label = "VOUS".into();
+    bubble.bold = false;
+    bubble.anim = Some(crate::model::TextAnim { kind: crate::model::AnimKind::Typewriter, start: 0.2, duration: 1.4, cursor: true, at: None });
+    let mut steps = Title::new("Étape un\nÉtape deux\nÉtape trois");
+    steps.font = "Segoe UI".into();
+    steps.size = 40.0;
+    steps.color = [235, 245, 255, 255];
+    steps.background = [10, 18, 40, 225];
+    steps.border = [60, 215, 140, 255];
+    steps.border_width = 3.0;
+    steps.radius = 26.0;
+    steps.align = TextAlign::Left;
+    steps.label = "IA".into();
+    steps.label_color = [60, 215, 140, 255];
+    steps.bullets = true;
+    steps.anim = Some(crate::model::TextAnim { kind: crate::model::AnimKind::Lines, start: 0.2, duration: 0.35, cursor: false, at: None });
     vec![
         TitlePreset { name: "Titre simple", title: simple, y: 0.0 },
         TitlePreset { name: "Titre avec contour", title: outline, y: 0.0 },
@@ -84,6 +109,8 @@ pub fn title_presets() -> Vec<TitlePreset> {
         TitlePreset { name: "Sous-titre", title: sub, y: 0.40 },
         TitlePreset { name: "Grand titre", title: big, y: 0.0 },
         TitlePreset { name: "Citation", title: quote, y: 0.0 },
+        TitlePreset { name: "Bulle de message", title: bubble, y: 0.25 },
+        TitlePreset { name: "Liste cochée", title: steps, y: 0.25 },
     ]
 }
 

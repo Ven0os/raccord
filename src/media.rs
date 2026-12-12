@@ -163,7 +163,55 @@ fn stderr_tail(b: &[u8]) -> String {
 const IMAGE_EXT: [&str; 7] = ["png", "jpg", "jpeg", "gif", "webp", "bmp", "tif"];
 
 /// Probe a file. Errors are French messages for the user.
+/// Frame rate of an imported image sequence (Raccord's default project rate).
+pub const SEQUENCE_FPS: u32 = 30;
+
+/// A run of numbered pictures in a folder (render0001.png, render0002.png...): ffmpeg pattern, first number, count.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sequence { pub pattern: String, pub start: u64, pub count: usize }
+
+/// The longest numbered image run of `dir`, when it has at least 8 pictures without a gap.
+pub fn sequence_in(dir: &Path) -> Option<Sequence> {
+    use std::collections::HashMap;
+    // (prefix, digits, extension) -> numbers
+    let mut runs: HashMap<(String, usize, String), Vec<u64>> = HashMap::new();
+    for e in std::fs::read_dir(dir).ok()?.flatten() {
+        let p = e.path();
+        let (Some(stem), Some(ext)) = (p.file_stem().and_then(|s| s.to_str()), p.extension().and_then(|s| s.to_str())) else { continue };
+        if !IMAGE_EXT.contains(&ext.to_ascii_lowercase().as_str()) || ext.eq_ignore_ascii_case("gif") { continue; }
+        let digits = stem.chars().rev().take_while(char::is_ascii_digit).count();
+        if digits == 0 { continue; }
+        let (prefix, num) = stem.split_at(stem.len() - digits);
+        if let Ok(n) = num.parse() { runs.entry((prefix.to_string(), digits, ext.to_string())).or_default().push(n); }
+    }
+    let ((prefix, digits, ext), mut nums) = runs.into_iter().max_by_key(|(_, v)| v.len())?;
+    nums.sort_unstable();
+    let start = nums[0];
+    let count = nums.iter().enumerate().take_while(|(i, n)| **n == start + *i as u64).count();
+    if count < 8 { return None; }
+    // ffmpeg reads a literal % as %%.
+    Some(Sequence { pattern: format!("{}%0{digits}d.{ext}", prefix.replace('%', "%%")), start, count })
+}
+
+/// Imports a folder of numbered pictures as one video clip: the pictures are joined into a high-quality
+/// video in Raccord's folder (one picture per frame at SEQUENCE_FPS), which is then read like any video.
+fn probe_sequence(dir: &Path, id: u64) -> Result<Media, String> {
+    let s = sequence_in(dir).ok_or("Ce dossier ne contient pas de séquence d’images numérotées (au moins 8 images).")?;
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "séquence".into());
+    let out = app_dir("sequences").join(format!("{name}-{}-{}.mp4", s.start, s.count));
+    let status = command("ffmpeg")
+        .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-framerate", &SEQUENCE_FPS.to_string(), "-start_number", &s.start.to_string(), "-i"])
+        .arg(dir.join(&s.pattern))
+        .args(["-frames:v", &s.count.to_string(), "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
+        .arg(&out).stdin(Stdio::null()).status().map_err(|e| spawn_err(e, "ffmpeg"))?;
+    if !status.success() { return Err("Lecture de la séquence d’images impossible.".into()); }
+    let mut m = probe(&out, id)?;
+    m.name = format!("{name} (séquence de {} images)", s.count);
+    Ok(m)
+}
+
 pub fn probe(path: &Path, id: u64) -> Result<Media, String> {
+    if path.is_dir() { return probe_sequence(path, id); }
     if !path.is_file() {
         return Err(format!("Fichier introuvable : {}", path.display()));
     }
@@ -359,6 +407,20 @@ pub fn waveform(media: &Media, w: u32, h: u32) -> Result<Frame, String> {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    #[test]
+    fn finds_numbered_sequences() {
+        let d = std::env::temp_dir().join(format!("raccord_seq_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        for n in 1..=12 { std::fs::write(d.join(format!("img{n:04}.png")), b"").unwrap(); }
+        std::fs::write(d.join("notes.txt"), b"").unwrap();
+        std::fs::write(d.join("img0014.png"), b"").unwrap();
+        assert_eq!(sequence_in(&d), Some(Sequence { pattern: "img%04d.png".into(), start: 1, count: 12 }));
+        std::fs::remove_file(d.join("img0005.png")).unwrap();
+        assert_eq!(sequence_in(&d), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 
     #[test]
     fn tools_found() {

@@ -177,7 +177,10 @@ fn to_result(a: Answer) -> Value {
 pub fn expand_paths(paths: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = vec![];
     for p in paths {
-        if p.is_dir() {
+        if p.is_dir() && crate::media::sequence_in(p).is_some() {
+            // A folder of numbered pictures is one clip.
+            out.push(p.clone());
+        } else if p.is_dir() {
             let mut files: Vec<PathBuf> = std::fs::read_dir(p).into_iter().flatten().flatten().map(|e| e.path())
                 .filter(|f| f.is_file() && f.extension().and_then(|e| e.to_str()).is_some_and(|e| MEDIA_EXTS.contains(&e.to_ascii_lowercase().as_str())))
                 .collect();
@@ -377,7 +380,8 @@ les pistes audio sont mixées. Vérifiez le résultat avec get_frame. Les chemin
 /// Names of every tool, in `tools()` order.
 pub fn tool_names() -> Vec<&'static str> {
     vec!["get_project", "get_frame", "import_media", "add_clip", "add_title", "update_clip", "move_clip", "delete_clip", "split_clip",
-        "set_transition", "apply_effect", "add_marker", "set_format", "seek", "undo", "redo", "save_project", "export_video"]
+        "set_transition", "apply_effect", "add_marker", "set_format", "seek", "add_track", "set_track", "add_shape", "new_project",
+        "open_project", "undo", "redo", "save_project", "export_video"]
 }
 
 pub fn is_tool(name: &str) -> bool { tool_names().iter().any(|n| *n == name) }
@@ -417,7 +421,7 @@ pub fn tools() -> Vec<Value> {
             &[], true),
         tool("import_media", "Importer des médias",
             "Importe des fichiers (vidéo, audio, image) dans la bibliothèque du projet. Un dossier importe ses fichiers de média, par ordre \
-             de nom. Renvoie l’identifiant de chaque média. Avec add_to_timeline, chaque média est aussi placé à la fin du montage \
+             de nom ; un dossier d’images numérotées (rendu 3D, animation : image0001.png...) devient un seul clip vidéo à 30 i/s. Renvoie l’identifiant de chaque média. Avec add_to_timeline, chaque média est aussi placé à la fin du montage \
              (vidéos et images sur V1, sons sur A1).",
             json!({ "paths": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Chemins Windows absolus de fichiers ou de dossiers." },
                     "add_to_timeline": { "type": "boolean", "description": "Placer aussi les médias bout à bout à la fin du montage." } }),
@@ -430,7 +434,8 @@ pub fn tools() -> Vec<Value> {
             &["media_id"], false),
         tool("add_title", "Ajouter un titre",
             "Ajoute un texte sur la piste vidéo du dessus (ou sur track). Début par défaut : la tête de lecture ; durée par défaut : 5 s. \
-             Ensuite update_clip règle le texte en détail (title.size, title.color, y…).",
+             Ensuite update_clip règle le texte en détail (title.size, title.color, y…). Styles animés : « Bulle de message » \
+             (boîte arrondie, étiquette, texte tapé lettre par lettre) et « Liste cochée » (lignes qui apparaissent avec une coche).",
             json!({ "text": { "type": "string", "description": "Texte ; \\n pour aller à la ligne." }, "start": time("Début en secondes."),
                     "duration": { "type": "number", "exclusiveMinimum": 0, "description": "Durée en secondes." }, "track": track.clone(),
                     "style": { "type": "string", "enum": title_styles(), "description": "Modèle de titre (par défaut le premier)." } }),
@@ -444,7 +449,12 @@ pub fn tools() -> Vec<Value> {
              flip_v, temperature -1..1, tint -1..1, gamma 0,2..3, sharpen 0..1,5, crop [gauche, haut, droite, bas] 0..0,45, key { color [r,g,b], \
              similarity 0,01..0,6, blend 0..0,5, despill } ou null pour un fond vert }, motion { end_scale, end_x, end_y, ease \
              Linear|In|Out|InOut } ou null (zoom ou déplacement progressif jusqu’à la fin du clip), title { content, size, color [r,g,b,a], \
-             background [r,g,b,a], font, outline, outline_color, shadow, bold, italic, align Left|Center|Right } pour un titre, shape { w, h, \
+             background [r,g,b,a], font, outline, outline_color, shadow, bold, italic, align Left|Center|Right, radius (coins de la \
+             boîte, px), border [r,g,b,a] et border_width (px), label (petite étiquette au-dessus, ex. « VOUS ») et label_color, bullets \
+             (coche verte devant chaque ligne), glow (halo lumineux 0..1), spacing (espace entre lettres, px), anim { kind \
+             Typewriter|Lines|Letters|Counter (Letters : lettres qui tombent une à une ; Counter : le premier nombre du texte compte \
+             depuis 0), start (s après le début du clip), duration (Typewriter : \
+             durée de frappe ou du comptage ; Lines et Letters : écart entre deux lignes ou deux lettres), cursor } ou null } pour un titre, shape { w, h, \
              color, fill, stroke } pour une forme. Les valeurs hors limites sont ramenées dans les limites. Refusé si le clip chevauche \
              alors un autre clip de sa piste.",
             json!({ "clip_id": id("Identifiant du clip."), "changes": { "type": "object", "description": "Champs à changer (voir la description)." } }),
@@ -486,6 +496,27 @@ pub fn tools() -> Vec<Value> {
             &[], false),
         tool("seek", "Tête de lecture", "Place la tête de lecture à cet instant et met la lecture en pause : Raccord affiche cette image.",
             json!({ "time": time("Instant en secondes.") }), &["time"], false),
+        tool("add_track", "Ajouter une piste",
+            "Ajoute une piste vidéo (placée au-dessus des autres) ou audio (en bas). Renvoie son nom, par exemple V3 ou A3.",
+            json!({ "kind": { "type": "string", "enum": ["video", "audio"] } }), &["kind"], false),
+        tool("set_track", "Régler une piste",
+            "Règle une piste : muted (son coupé), hidden (image masquée), locked (verrouillée), ou remove pour la supprimer avec ses clips \
+             (il reste toujours au moins une piste vidéo et une audio).",
+            json!({ "track": { "type": "string", "description": "Nom de la piste, par exemple \"V2\"." }, "muted": { "type": "boolean" },
+                    "hidden": { "type": "boolean" }, "locked": { "type": "boolean" }, "remove": { "type": "boolean" } }),
+            &["track"], false),
+        tool("add_shape", "Ajouter une forme",
+            "Ajoute une forme (rectangle, ellipse, flèche, surbrillance) sur la piste vidéo du dessus ou sur track. Début par défaut : la tête \
+             de lecture ; durée par défaut : 4 s. update_clip règle ensuite shape { w, h, color, fill, stroke }, x, y, rotation...",
+            json!({ "shape": { "type": "string", "enum": ["Rectangle", "Ellipse", "Fleche", "Surbrillance"] }, "start": time("Début en secondes."),
+                    "duration": { "type": "number", "exclusiveMinimum": 0 }, "track": { "type": "string" } }),
+            &["shape"], false),
+        tool("new_project", "Nouveau projet",
+            "Remplace le montage ouvert par un projet vide (1920 × 1080, 30 i/s). Le montage remplacé reste récupérable par undo.",
+            json!({}), &[], false),
+        tool("open_project", "Ouvrir un projet",
+            "Ouvre un projet Raccord (.json) à la place du montage ouvert.",
+            json!({ "path": { "type": "string", "description": "Chemin Windows absolu du fichier .json." } }), &["path"], false),
         tool("undo", "Annuler", "Annule la dernière modification (de l’IA ou de l’utilisateur), comme Ctrl+Z.", json!({}), &[], false),
         tool("redo", "Rétablir", "Rétablit la dernière modification annulée, comme Ctrl+Y.", json!({}), &[], false),
         tool("save_project", "Enregistrer le projet",

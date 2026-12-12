@@ -176,6 +176,13 @@ impl Ctx {
         let fit_dims = |sw: f64, sh: f64| { let fit = (wf / sw).min(hf / sh) * smax; (even(sw * fit), even(sh * fit)) };
         let mut prescaled = false;
         let (sw, sh, is_media_image, has_fx, lead) = match src {
+            Src::Overlay(path) if path.is_dir() => {
+                // Animated title: frame k of the sequence is clip time k / fps.
+                let first = ((a - c.start) * fps).round().max(0.0) as i64;
+                let i = self.input(vec!["-framerate".into(), f(fps), "-start_number".into(), first.to_string()], &path.join("%05d.png"));
+                ch.push(format!("[{i}:v]setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={}", f(len + 1.0)));
+                (self.wf, self.hf, false, false, 0.0)
+            }
             Src::Overlay(path) => {
                 let i = self.input(vec!["-loop".into(), "1".into(), "-framerate".into(), f(fps), "-t".into(), f(len + 1.0)], path);
                 ch.push(format!("[{i}:v]setpts=PTS-STARTPTS"));
@@ -776,6 +783,24 @@ fn render_overlays(p: &Project, w: u32, h: u32, dir: &Path, only: Option<(f64, f
         s.spawn(|| loop {
             let Some(c) = clips.get(next.fetch_add(1, Ordering::Relaxed)) else { break };
             if cancel.load(Ordering::Relaxed) || err.lock().map_or(true, |e| e.is_some()) { break; }
+            if let Some(t) = c.title.as_ref().filter(|t| t.animated()) {
+                // Animated text: one picture per frame of the clip, read back as an image sequence.
+                let seq = dir.join(format!("overlay_{}", c.id));
+                let fps = p.fps.max(1) as f64;
+                let n = (dur_of(c) * fps).ceil() as usize + 1;
+                let r = std::fs::create_dir_all(&seq).map_err(|e| e.to_string()).and_then(|_| (0..n).try_for_each(|i| {
+                    if cancel.load(Ordering::Relaxed) { return Err(CANCELLED.to_string()); }
+                    let f = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| crate::title::render(&t.at(i as f64 / fps, fps), w, h, ph)))
+                        .map_err(|_| "Impossible de dessiner un titre.".to_string())?;
+                    save_png(&f, &seq.join(format!("{i:05}.png")))
+                }));
+                match r {
+                    Ok(()) => { if let Ok(mut m) = out.lock() { m.insert(c.id, seq); } }
+                    Err(e) => { if let Ok(mut g) = err.lock() { *g = Some(e); } break; }
+                }
+                progress(done.fetch_add(1, Ordering::Relaxed) + 1, total);
+                continue;
+            }
             let fr = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| match (&c.title, &c.shape) {
                 (Some(t), _) => crate::title::render(t, w, h, ph),
                 (None, Some(s)) => crate::title::render_shape(s, w, h, ph),

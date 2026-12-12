@@ -426,6 +426,43 @@ pub fn show(ui: &mut Ui, p: &mut Project, selected: Option<u64>, detect_key: &mu
                     row(ui, "Contour", |ui| ui.add(Slider::new(&mut t.outline, 0.0..=20.0).max_decimals(1).fr().suffix(" px")).changed());
                     if t.outline > 0.0 { color_row(ui, "Couleur contour", &mut t.outline_color); }
                     row(ui, "Ombre", |ui| theme::pill_toggle(ui, &mut t.shadow, "").changed());
+                    if t.background[3] > 0 || t.border[3] > 0 {
+                        row(ui, "Coins arrondis", |ui| ui.add(Slider::new(&mut t.radius, 0.0..=80.0).max_decimals(0).fr().suffix(" px")).changed());
+                    }
+                    row(ui, "Bordure", |ui| {
+                        let mut on = t.border[3] > 0 && t.border_width > 0.0;
+                        let mut ch = false;
+                        if theme::pill_toggle(ui, &mut on, "").changed() {
+                            if on { t.border = [96, 205, 255, 255]; t.border_width = t.border_width.max(3.0); } else { t.border = [0; 4]; }
+                            ch = true;
+                        }
+                        if on {
+                            ch |= ui.color_edit_button_srgba_unmultiplied(&mut t.border).changed();
+                            ch |= ui.add(DragValue::new(&mut t.border_width).speed(0.2).range(0.5..=30.0).max_decimals(1).suffix(" px")).changed();
+                        }
+                        ch
+                    });
+                    row(ui, "Étiquette", |ui| ui.add(egui::TextEdit::singleline(&mut t.label).hint_text("ex. VOUS").desired_width(140.0)).changed());
+                    if !t.label.is_empty() { color_row(ui, "Couleur étiquette", &mut t.label_color); }
+                    row(ui, "Coches", |ui| theme::pill_toggle(ui, &mut t.bullets, "").changed());
+                    row(ui, "Halo", |ui| ui.add(Slider::new(&mut t.glow, 0.0..=1.0).max_decimals(2).fr()).changed());
+                    row(ui, "Espacement", |ui| ui.add(Slider::new(&mut t.spacing, 0.0..=60.0).max_decimals(0).fr().suffix(" px")).changed());
+                    row(ui, "Apparition", |ui| {
+                        use crate::model::{AnimKind, TextAnim};
+                        let mut kind = t.anim.map(|a| Some(a.kind)).unwrap_or(None);
+                        let ch = theme::segmented(ui, "insp_anim", &mut kind, &[(None, "Aucune"), (Some(AnimKind::Typewriter), "Frappe"), (Some(AnimKind::Letters), "Lettres"), (Some(AnimKind::Lines), "Lignes"), (Some(AnimKind::Counter), "Compteur")]);
+                        if ch {
+                            t.anim = kind.map(|k| TextAnim { kind: k, start: 0.2, duration: match k { AnimKind::Typewriter | AnimKind::Counter => 1.5, AnimKind::Letters => 0.05, AnimKind::Lines => 0.4 }, cursor: k == AnimKind::Typewriter, at: None });
+                        }
+                        ch
+                    });
+                    if let Some(a) = &mut t.anim {
+                        row(ui, "Départ", |ui| ui.add(DragValue::new(&mut a.start).speed(0.02).range(0.0..=60.0).max_decimals(2).suffix(" s")).changed());
+                        let lab = match a.kind { crate::model::AnimKind::Typewriter => "Durée de frappe", crate::model::AnimKind::Counter => "Durée du comptage",
+                            crate::model::AnimKind::Letters => "Écart entre lettres", crate::model::AnimKind::Lines => "Écart entre lignes" };
+                        row(ui, lab, |ui| ui.add(DragValue::new(&mut a.duration).speed(0.02).range(0.0..=60.0).max_decimals(2).suffix(" s")).changed());
+                        if a.kind == crate::model::AnimKind::Typewriter { row(ui, "Curseur", |ui| theme::pill_toggle(ui, &mut a.cursor, "").changed()); }
+                    }
                 });
             }
             if let Some(s) = &mut c.shape {
