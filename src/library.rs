@@ -254,7 +254,7 @@ fn truncate(s: &str, w: f32) -> String {
 /* ---------------- Médias ---------------- */
 
 /// Search and kind filter appear once the bin holds this many media (or while a filter is on).
-const FILTER_FROM: usize = 4;
+const FILTER_FROM: usize = 2;
 
 fn filter_shown(lib: &Library, c: &Ctx) -> bool {
     c.project.media.len() >= FILTER_FROM || !lib.search.trim().is_empty() || lib.kind.is_some()

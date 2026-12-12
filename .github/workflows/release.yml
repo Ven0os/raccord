@@ -153,4 +153,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           Get-Content NOUVEAUTES.md, .github/release-notes.md -Encoding utf8 | Set-Content notes.md -Encoding utf8
-          gh release create $env:GITHUB_REF_NAME dist/Raccord-Setup.exe --verify-tag --title "Raccord $env:GITHUB_REF_NAME" --notes-file notes.md
+          # A moved tag (urgent fix) republishes over the existing release.
+          gh release view $env:GITHUB_REF_NAME *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:GITHUB_REF_NAME dist/Raccord-Setup.exe --clobber
+            gh release edit $env:GITHUB_REF_NAME --notes-file notes.md
+          } else {
+            gh release create $env:GITHUB_REF_NAME dist/Raccord-Setup.exe --verify-tag --title "Raccord $env:GITHUB_REF_NAME" --notes-file notes.md
+          }

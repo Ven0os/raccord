@@ -5,3 +5,7 @@
 - Modèles « Bulle de message » et « Liste cochée ».
 - Import d’un dossier d’images numérotées comme une seule vidéo.
 - Lien IA : ajout de pistes, de formes, nouveau projet et ouverture d’un projet.
+
+## Corrections
+
+- Médias : la barre de tri ne disparaît plus après un clic sur « Tout ».
