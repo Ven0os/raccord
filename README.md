@@ -191,6 +191,14 @@ sauvegarde `%LOCALAPPDATA%\Montage\autosave.json` est reprise si elle existe. Le
 `%LOCALAPPDATA%\Raccord\freeze`, les enregistrements d’écran dans `%LOCALAPPDATA%\Raccord\enregistrements`, la liste
 des projets récents dans `%LOCALAPPDATA%\Raccord\recents.json`.
 
+## Réglages de base
+
+L’installation contient `config\parametres.json` (sur Mac : `Raccord.app/Contents/Resources/config`) : format des
+nouveaux projets (largeur, hauteur, images par seconde), qualité d’export (`Rapide`, `Standard` ou `Haute`), volume
+normalisé et ajout au montage à l’import. Pour les changer sans toucher à l’installation, copiez ce fichier dans
+`%LOCALAPPDATA%\Raccord\parametres.json` (Mac : `~/Library/Application Support/Raccord/`) : cette copie est lue en
+priorité au lancement. Le dossier `assets` contient le logo (`raccord.png`, `raccord.ico`) et la police d’icônes.
+
 ## Mode capture (tests)
 
 `raccord.exe --screenshot sortie.png [projet.json] [--at SECONDES] [--tab medias|transitions|effets|titres|annotations] [--select ID_CLIP] [--dialog export|record|toast|ffmpeg|recents|help|lien|palette] [--size 1000x640] [--grid] [--scroll POINTS] [--play]`

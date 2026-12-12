@@ -614,46 +614,13 @@ fn rounded_rect_points(r: Rect, rad: f32) -> Vec<Pos2> {
     pts
 }
 
-/// Generated window icon: rounded night-blue square with a glacier-cyan play triangle cut by a diagonal slash.
+/// Window icon: the Raccord logo (assets/raccord.png, also the .exe and .app icon) at `size` px.
 pub fn app_icon(size: u32) -> egui::IconData {
-    let n = size as f32;
-    let mut rgba = vec![0u8; (size * size * 4) as usize];
-    let rad = n * 0.22;
-    let ss = 4; // supersampling
-    for y in 0..size {
-        for x in 0..size {
-            let mut acc = [0f32; 4];
-            for sy in 0..ss {
-                for sx in 0..ss {
-                    let px = x as f32 + (sx as f32 + 0.5) / ss as f32;
-                    let py = y as f32 + (sy as f32 + 0.5) / ss as f32;
-                    // Rounded square.
-                    let m = n * 0.04;
-                    let qx = (px - n / 2.0).abs() - (n / 2.0 - m - rad);
-                    let qy = (py - n / 2.0).abs() - (n / 2.0 - m - rad);
-                    let d = (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - rad;
-                    if d > 0.0 { continue; }
-                    let t = py / n;
-                    let mut c = [24.0 - 10.0 * t, 34.0 - 12.0 * t, 56.0 - 18.0 * t];
-                    // Play triangle.
-                    let (u, v) = (px / n, py / n);
-                    let inside = u > 0.34 && v > 0.27 + (u - 0.34) * 0.62 && v < 0.73 - (u - 0.34) * 0.62 && u < 0.72;
-                    // The cut: a diagonal gap through the triangle.
-                    let cut = ((u - 0.5) * 0.9 + (v - 0.5) * 0.45).abs() < 0.028;
-                    if inside && !cut { c = [86.0 + 40.0 * (1.0 - t), 204.0 + 16.0 * (1.0 - t), 242.0]; }
-                    acc[0] += c[0]; acc[1] += c[1]; acc[2] += c[2]; acc[3] += 255.0;
-                }
-            }
-            let k = (ss * ss) as f32;
-            let i = ((y * size + x) * 4) as usize;
-            let a = acc[3] / k;
-            if a > 0.0 {
-                for j in 0..3 { rgba[i + j] = (acc[j] / (acc[3] / 255.0)).round() as u8; }
-                rgba[i + 3] = a.round() as u8;
-            }
-        }
-    }
-    egui::IconData { rgba, width: size, height: size }
+    let size = size.max(1);
+    let img = image::load_from_memory(include_bytes!("../assets/raccord.png"))
+        .map(|i| i.resize_exact(size, size, image::imageops::FilterType::Lanczos3).to_rgba8())
+        .unwrap_or_else(|_| image::RgbaImage::new(size, size));
+    egui::IconData { rgba: img.into_raw(), width: size, height: size }
 }
 
 #[cfg(test)]

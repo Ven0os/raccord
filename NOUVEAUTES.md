@@ -1,10 +1,7 @@
 ## Ajouts
 
-- Titres animés : frappe lettre par lettre, lettres une à une, lignes une à une, compteur.
-- Titres : coins arrondis, bordure, étiquette, coches, halo lumineux, espacement des lettres.
-- Modèles « Bulle de message » et « Liste cochée ».
-- Import d’un dossier d’images numérotées comme une seule vidéo.
-- Lien IA : ajout de pistes, de formes, nouveau projet et ouverture d’un projet.
+- Logo de Raccord sur l’exécutable, l’installeur Windows et l’application Mac.
+- Réglages de base dans `config/parametres.json` : format des nouveaux projets, qualité d’export, ajout au montage à l’import.
 
 ## Corrections
 

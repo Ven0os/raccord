@@ -1,0 +1,12 @@
+{
+  "nouveau_projet": {
+    "largeur": 1920,
+    "hauteur": 1080,
+    "images_par_seconde": 30
+  },
+  "export": {
+    "qualite": "Standard",
+    "volume_normalise": false
+  },
+  "ajouter_au_montage_a_l_import": true
+}

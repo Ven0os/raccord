@@ -63,6 +63,11 @@ jobs:
           lipo -create ffmpeg-arm/ffmpeg ffmpeg-intel/ffmpeg -output "$app/Contents/MacOS/ffmpeg"
           lipo -create ffprobe-arm/ffprobe ffprobe-intel/ffprobe -output "$app/Contents/MacOS/ffprobe"
           chmod +x "$app"/Contents/MacOS/*
+          # App icon, base settings (read at start-up) and assets.
+          cp assets/raccord.icns "$app/Contents/Resources/Raccord.icns"
+          mkdir -p "$app/Contents/Resources/config" "$app/Contents/Resources/assets"
+          cp config/parametres.json "$app/Contents/Resources/config/"
+          cp assets/raccord.png assets/MaterialIcons-Regular.ttf assets/LICENSE-MaterialIcons.txt "$app/Contents/Resources/assets/"
           cat > "$app/Contents/Info.plist" <<PLIST
           <?xml version="1.0" encoding="UTF-8"?>
           <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -71,6 +76,7 @@ jobs:
             <key>CFBundleDisplayName</key><string>Raccord</string>
             <key>CFBundleIdentifier</key><string>io.github.ven0os.raccord</string>
             <key>CFBundleExecutable</key><string>Raccord</string>
+            <key>CFBundleIconFile</key><string>Raccord</string>
             <key>CFBundlePackageType</key><string>APPL</string>
             <key>CFBundleShortVersionString</key><string>$version</string>
             <key>CFBundleVersion</key><string>$version</string>
@@ -128,6 +134,10 @@ jobs:
           Copy-Item "$ffmpeg/bin/ffmpeg.exe", "$ffmpeg/bin/ffprobe.exe" dist/app/
           Copy-Item "$ffmpeg/LICENSE" dist/app/LICENSE-ffmpeg.txt
           Copy-Item "$ffmpeg/README.txt" dist/app/README-ffmpeg.txt
+          # Base settings and assets beside the exe (config/parametres.json is read at start-up).
+          New-Item -ItemType Directory -Force dist/app/config, dist/app/assets | Out-Null
+          Copy-Item config/parametres.json dist/app/config/
+          Copy-Item assets/raccord.ico, assets/raccord.png, assets/MaterialIcons-Regular.ttf, assets/LICENSE-MaterialIcons.txt dist/app/assets/
 
       - name: Build the installer
         run: |

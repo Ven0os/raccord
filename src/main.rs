@@ -4,6 +4,7 @@
 mod app;
 mod audio;
 mod compose;
+mod config;
 mod export;
 mod inspector;
 mod lien;

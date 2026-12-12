@@ -726,7 +726,7 @@ impl App {
         let workers = Workers::new(ctx.clone());
         let mut toasts = Toasts::default();
         let mut library = Library::default();
-        let (mut project, autosave, mut path) = (Project::default(), true, None);
+        let (mut project, autosave, mut path) = (crate::config::get().project(), true, None);
         let no_state = shot.is_some() || std::env::var_os(NO_STATE_ENV).is_some();
         let mut shot_state = None;
         let (mut at, mut select, mut dialog) = (None, None, None);
@@ -758,9 +758,9 @@ impl App {
             playhead: 0.0, play: None, clipboard: None, timeline: Timeline::default(), preview: Preview::default(), workers,
             thumbs: HashMap::new(), waves: HashMap::new(), media_failed: HashSet::new(), assets_pending: HashSet::new(), drag: None, toasts, library,
             project_path: None, autosave: autosave && !no_state, autosave_due: None, unsaved_autosave: false, importing: 0, dialog_open: false,
-            export: None, export_settings: ExportSettings::default(), rec_panel: false, rec: None, mics: None,
+            export: None, export_settings: crate::config::get().export_settings(), rec_panel: false, rec: None, mics: None,
             rec_opts: RecordOptions { region: None, fps: 30, cursor: true, microphone: None }, freezing: false, zoom: PreviewZoom::Fit, grid: shot.as_ref().is_some_and(|a| a.grid), inspector_scroll: shot.as_ref().and_then(|a| a.scroll), shot: shot_state, help_open: false, outline: false, notes_open: false, vu: [0.0; 2],
-            missing_tools: vec![], tools_recheck: false, update: None, updating: false, shuttle: None, auto_queue: vec![], auto_add: true,
+            missing_tools: vec![], tools_recheck: false, update: None, updating: false, shuttle: None, auto_queue: vec![], auto_add: crate::config::get().ajouter_au_montage_a_l_import,
             recents: if no_state { vec![] } else { load_recents() }, open_recents: false,
             no_state, link: None, ai_enabled: true, ai_log: vec![], ai_last: None, ai_queue: vec![], lien_open: false, palette: Default::default(), preview_drag: None,
         };
@@ -1392,7 +1392,7 @@ impl App {
         self.play = None;
         // Keep ids unique so caches and undo never mix two projects.
         let next_id = self.project.next_id;
-        self.project = Project { next_id, ..Project::default() };
+        self.project = Project { next_id, ..crate::config::get().project() };
         self.selected = None;
         self.playhead = 0.0;
         self.project_path = None;

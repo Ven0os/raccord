@@ -21,6 +21,7 @@ DisableProgramGroupPage=yes
 DisableReadyPage=yes
 WizardStyle=modern
 UninstallDisplayIcon={app}\Raccord.exe
+SetupIconFile=..\assets\raccord.ico
 OutputDir=..\dist
 OutputBaseFilename=Raccord-Setup
 Compression=lzma2/max
@@ -30,7 +31,7 @@ SolidCompression=yes
 Name: "fr"; MessagesFile: "compiler:Languages\French.isl"
 
 [Files]
-Source: "..\dist\app\*"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\app\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{autoprograms}\Raccord"; Filename: "{app}\Raccord.exe"
