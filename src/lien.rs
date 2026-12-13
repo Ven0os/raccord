@@ -100,12 +100,16 @@ pub enum Request {
     AddMedia(Vec<Result<Media, String>>, bool),
     /// A copy of the project and the playhead, for a picture of the montage.
     Project,
+    /// A picture of the whole window, as the user sees it.
+    Screenshot,
 }
 
 pub enum Answer {
     /// Result shown to the AI (as JSON text).
     Json(Value),
     Project(Box<Project>, f64),
+    /// JPEG picture with its size.
+    Image(Vec<u8>, u32, u32),
     Error(String),
 }
 
@@ -152,6 +156,13 @@ fn run(tool: &str, args: Value, tx: &Sender<Call>, ctx: &egui::Context) -> Value
     match tool {
         "import_media" => import(&args, tx, ctx),
         "get_frame" => frame(&args, tx, ctx),
+        "screenshot_window" => match ask(tx, ctx, Request::Screenshot) {
+            Answer::Image(jpeg, w, h) => json!({ "content": [
+                { "type": "text", "text": format!("Fenêtre de Raccord ({w} × {h} px).") },
+                { "type": "image", "data": base64(&jpeg), "mimeType": "image/jpeg" },
+            ], "isError": false }),
+            a => to_result(a),
+        },
         t if is_tool(t) => to_result(ask(tx, ctx, Request::Tool(t.into(), args))),
         t => text_result(format!("Outil inconnu : {t}."), true),
     }
@@ -169,7 +180,7 @@ fn to_result(a: Answer) -> Value {
     match a {
         Answer::Json(v) => text_result(serde_json::to_string(&v).unwrap_or_default(), false),
         Answer::Error(e) => text_result(e, true),
-        Answer::Project(..) => text_result("Réponse inattendue de Raccord.", true),
+        Answer::Project(..) | Answer::Image(..) => text_result("Réponse inattendue de Raccord.", true),
     }
 }
 
@@ -219,7 +230,7 @@ fn frame(args: &Value, tx: &Sender<Call>, ctx: &egui::Context) -> Value {
     let (p, playhead) = match ask(tx, ctx, Request::Project) {
         Answer::Project(p, t) => (p, t),
         Answer::Error(e) => return text_result(e, true),
-        Answer::Json(_) => return text_result("Réponse inattendue de Raccord.", true),
+        Answer::Json(_) | Answer::Image(..) => return text_result("Réponse inattendue de Raccord.", true),
     };
     let t = match args.get("time") {
         None | Some(Value::Null) => playhead,
@@ -381,7 +392,8 @@ les pistes audio sont mixées. Vérifiez le résultat avec get_frame. Les chemin
 pub fn tool_names() -> Vec<&'static str> {
     vec!["get_project", "get_frame", "import_media", "add_clip", "add_title", "update_clip", "move_clip", "delete_clip", "split_clip",
         "set_transition", "apply_effect", "add_marker", "set_format", "seek", "add_track", "set_track", "add_shape", "new_project",
-        "open_project", "undo", "redo", "save_project", "export_video"]
+        "open_project", "undo", "redo", "save_project", "export_video", "set_keyframe", "remove_keyframes", "select_clips", "show_ui",
+        "screenshot_window", "start_job", "list_jobs", "voice_over", "record_window", "make_vertical"]
 }
 
 pub fn is_tool(name: &str) -> bool { tool_names().iter().any(|n| *n == name) }
@@ -455,8 +467,12 @@ pub fn tools() -> Vec<Value> {
              Typewriter|Lines|Letters|Counter (Letters : lettres qui tombent une à une ; Counter : le premier nombre du texte compte \
              depuis 0), start (s après le début du clip), duration (Typewriter : \
              durée de frappe ou du comptage ; Lines et Letters : écart entre deux lignes ou deux lettres), cursor } ou null } pour un titre, shape { w, h, \
-             color, fill, stroke } pour une forme. Les valeurs hors limites sont ramenées dans les limites. Refusé si le clip chevauche \
-             alors un autre clip de sa piste.",
+             color, fill, stroke } pour une forme. Aussi : speed_end (vitesse en fin de clip : rampe de vitesse, null = vitesse constante), \
+             blend (mode de fusion Normal|Multiply|Screen|Overlay|Add|Darken|Lighten|Difference), mask { kind Ellipse|Rectangle, mode \
+             Keep|Blur|Pixelate, cx, cy, w, h (fractions de l’image 0..1), feather 0..1, invert, amount (flou ou taille des carrés, \
+             fraction de la largeur) } ou null, lut (chemin d’un fichier .cube) ou null, curves { master, r, g, b : listes de points \
+             [entrée, sortie] 0..1 } ou null. Les images clés se règlent avec set_keyframe. Les valeurs hors limites sont ramenées dans \
+             les limites. Refusé si le clip chevauche alors un autre clip de sa piste.",
             json!({ "clip_id": id("Identifiant du clip."), "changes": { "type": "object", "description": "Champs à changer (voir la description)." } }),
             &["clip_id", "changes"], false),
         tool("move_clip", "Déplacer un clip",
@@ -500,10 +516,12 @@ pub fn tools() -> Vec<Value> {
             "Ajoute une piste vidéo (placée au-dessus des autres) ou audio (en bas). Renvoie son nom, par exemple V3 ou A3.",
             json!({ "kind": { "type": "string", "enum": ["video", "audio"] } }), &["kind"], false),
         tool("set_track", "Régler une piste",
-            "Règle une piste : muted (son coupé), hidden (image masquée), locked (verrouillée), ou remove pour la supprimer avec ses clips \
-             (il reste toujours au moins une piste vidéo et une audio).",
+            "Règle une piste : muted (son coupé), hidden (image masquée), locked (verrouillée), volume (0 à 2, niveau de toute la piste), \
+             duck (la piste baisse toute seule quand les autres pistes ont du son : musique sous la voix), ou remove pour la supprimer avec \
+             ses clips (il reste toujours au moins une piste vidéo et une audio).",
             json!({ "track": { "type": "string", "description": "Nom de la piste, par exemple \"V2\"." }, "muted": { "type": "boolean" },
-                    "hidden": { "type": "boolean" }, "locked": { "type": "boolean" }, "remove": { "type": "boolean" } }),
+                    "hidden": { "type": "boolean" }, "locked": { "type": "boolean" }, "remove": { "type": "boolean" },
+                    "volume": { "type": "number", "minimum": 0, "maximum": 2 }, "duck": { "type": "boolean" } }),
             &["track"], false),
         tool("add_shape", "Ajouter une forme",
             "Ajoute une forme (rectangle, ellipse, flèche, surbrillance) sur la piste vidéo du dessus ou sur track. Début par défaut : la tête \
@@ -533,8 +551,61 @@ pub fn tools() -> Vec<Value> {
                     "height": { "type": "integer", "minimum": 0, "maximum": 4320, "description": "Hauteur de sortie en pixels ; 0 ou absent : celle du projet." },
                     "start": time("Début de la partie à exporter (par défaut 0)."), "end": time("Fin de la partie à exporter (par défaut la fin du montage)."),
                     "loudness": { "type": "boolean", "description": "Volume normalisé à -14 LUFS (mp4 et mp3)." },
+                    "gpu": { "type": "boolean", "description": "Encoder la vidéo avec la carte graphique (NVIDIA, AMD, Intel, Apple) ; vrai par défaut, repli automatique sur le processeur." },
                     "overwrite": { "type": "boolean" } }),
             &["path"], false),
+        tool("set_keyframe", "Poser une image clé",
+            "Pose (ou met à jour) une image clé d’un clip : à cet instant, le clip prend les valeurs données ; entre deux images clés, \
+             chaque valeur passe de l’une à l’autre (courbe ease de la première). Valeurs : scale, x, y, rotation, opacity, volume ; \
+             celles non données gardent la valeur animée actuelle. Les images clés remplacent motion.",
+            json!({ "clip_id": id("Identifiant du clip."), "time": time("Instant sur la timeline (par défaut la tête de lecture), dans le clip."),
+                    "scale": { "type": "number" }, "x": { "type": "number" }, "y": { "type": "number" }, "rotation": { "type": "number" },
+                    "opacity": { "type": "number", "minimum": 0, "maximum": 1 }, "volume": { "type": "number", "minimum": 0, "maximum": 4 },
+                    "ease": { "type": "string", "enum": ["Linear", "In", "Out", "InOut"] } }),
+            &["clip_id"], false),
+        tool("remove_keyframes", "Retirer des images clés",
+            "Retire l’image clé d’un clip à un instant (time, sur la timeline), ou toutes ses images clés sans time.",
+            json!({ "clip_id": id("Identifiant du clip."), "time": time("Instant de l’image clé sur la timeline.") }),
+            &["clip_id"], false),
+        tool("select_clips", "Sélectionner des clips",
+            "Sélectionne un ou plusieurs clips dans la fenêtre (l’inspecteur montre le dernier ; un réglage y change tous les clips choisis). \
+             Liste vide : rien de sélectionné.",
+            json!({ "clip_ids": { "type": "array", "items": { "type": "integer", "minimum": 1 } } }),
+            &["clip_ids"], false),
+        tool("show_ui", "Afficher une partie de l’interface",
+            "Montre une partie de la fenêtre à l’utilisateur : tab (onglet de la bibliothèque) et/ou dialog (fenêtre à ouvrir ; none ferme \
+             les fenêtres ouvertes). Utile avant screenshot_window, pour une démonstration ou un tutoriel.",
+            json!({ "tab": { "type": "string", "enum": ["Medias", "Transitions", "Effets", "Titres", "Annotations"] },
+                    "dialog": { "type": "string", "enum": ["export", "record", "help", "lien", "palette", "notes", "none"] } }),
+            &[], false),
+        tool("screenshot_window", "Capture de la fenêtre",
+            "Image de toute la fenêtre de Raccord telle que l’utilisateur la voit (timeline, inspecteur, fenêtres ouvertes), en JPEG.",
+            json!({}), &[], true),
+        tool("start_job", "Lancer une tâche longue",
+            "Lance une tâche longue sur un clip : stabilize (copie stabilisée de la vidéo, le clip la lit ensuite), proxy (copie légère \
+             pour un aperçu fluide), track_mask (le masque du clip suit l’objet placé sous lui à la tête de lecture), auto_subtitles \
+             (sous-titres de la voix, ajoutés sur une piste « Sous-titres »). La tâche tourne en fond : suivez-la avec list_jobs. \
+             auto_subtitles demande un modèle de 148 Mo téléchargé une fois : download_model doit alors valoir true, avec l’accord de l’utilisateur.",
+            json!({ "job": { "type": "string", "enum": ["stabilize", "proxy", "track_mask", "auto_subtitles"] }, "clip_id": id("Identifiant du clip."),
+                    "download_model": { "type": "boolean" } }),
+            &["job", "clip_id"], false),
+        tool("list_jobs", "Tâches en cours",
+            "Tâches longues en cours (stabilisation, proxy, suivi, sous-titres) avec leur avancement de 0 à 1.",
+            json!({}), &[], true),
+        tool("voice_over", "Voix off",
+            "Démarre (start) ou arrête (stop) l’enregistrement d’une voix off : le montage joue depuis la tête de lecture pendant que le \
+             micro enregistre ; à l’arrêt la voix est placée sur une piste audio libre à l’endroit du départ.",
+            json!({ "action": { "type": "string", "enum": ["start", "stop"] } }),
+            &["action"], false),
+        tool("record_window", "Filmer la fenêtre",
+            "Filme la fenêtre de Raccord (start) jusqu’à l’arrêt (stop), sans son : pour une démonstration ou un tutoriel, avec \
+             show_ui et les autres outils entre les deux. À l’arrêt la vidéo est ajoutée aux médias du projet.",
+            json!({ "action": { "type": "string", "enum": ["start", "stop"] } }),
+            &["action"], false),
+        tool("make_vertical", "Passer en vertical",
+            "Passe le projet en 1080 × 1920 (TikTok, Reels, Shorts) : chaque image est agrandie pour remplir le cadre vertical. \
+             Recadrez ensuite avec x.",
+            json!({}), &[], false),
     ]
 }
 
@@ -633,7 +704,7 @@ mod tests {
                 let a = match c.req {
                     Request::Tool(n, a) => Answer::Json(json!({ "tool": n, "args": a })),
                     Request::AddMedia(m, tl) => Answer::Json(json!({ "count": m.len(), "errors": m.iter().filter(|r| r.is_err()).count(), "timeline": tl })),
-                    Request::Project => Answer::Error("pas de projet".into()),
+                    Request::Project | Request::Screenshot => Answer::Error("pas de projet".into()),
                 };
                 let _ = c.reply.send(a);
             }

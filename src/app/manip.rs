@@ -131,7 +131,7 @@ impl App {
 
     /// Buttons under the empty-state frame `boxr`: import, open, record; then recent projects.
     pub(super) fn empty_actions(&mut self, ui: &mut egui::Ui, boxr: Rect, inner: Rect) {
-        let buttons: [(&str, &str, bool); 3] = [(icon::IMPORT, "Importer des médias", true), (icon::OPEN, "Ouvrir un projet", false), (icon::RECORD, "Enregistrer l’écran", false)];
+        let buttons: [(&str, &str, bool); 3] = [(icon::IMPORT, crate::i18n::t("Importer des médias", "Import media"), true), (icon::OPEN, crate::i18n::t("Ouvrir un projet", "Open a project"), false), (icon::RECORD, crate::i18n::t("Enregistrer l’écran", "Record the screen"), false)];
         let gap = 8.0;
         let total: f32 = buttons.iter().map(|(ic, l, p)| theme::button_width(ui, Some(*ic), l, *p)).sum::<f32>() + gap * 2.0;
         let row = Rect::from_min_size(pos2(boxr.center().x - total / 2.0, boxr.bottom() + 14.0), vec2(total, 30.0));
@@ -154,7 +154,7 @@ impl App {
         if !recents.is_empty() && y + 20.0 < inner.bottom() {
             let names: Vec<String> = recents.iter().map(|p| p.file_stem().map_or_else(|| p.display().to_string(), |s| s.to_string_lossy().to_string())).collect();
             let font = FontId::proportional(12.5);
-            let lead = "Récents :";
+            let lead = crate::i18n::t("Récents :", "Recent:");
             let widths: Vec<f32> = names.iter().map(|n| ui.painter().layout_no_wrap(n.clone(), font.clone(), theme::TEXT).size().x).collect();
             let lead_w = ui.painter().layout_no_wrap(lead.into(), font.clone(), theme::TEXT_FAINT).size().x;
             let total = lead_w + widths.iter().map(|w| w + 14.0).sum::<f32>();
@@ -175,7 +175,7 @@ impl App {
             y += 24.0;
         }
         if y + 14.0 < inner.bottom() {
-            ui.painter().text(pos2(boxr.center().x, y), Align2::CENTER_CENTER, "Ctrl+K : chercher une action · F1 : raccourcis · Lien IA : piloter Raccord avec Claude",
+            ui.painter().text(pos2(boxr.center().x, y), Align2::CENTER_CENTER, crate::i18n::t("Ctrl+K : chercher une action · F1 : raccourcis · Lien IA : piloter Raccord avec Claude", "Ctrl+K: search for an action · F1: shortcuts · AI link: drive Raccord with Claude"),
                 FontId::proportional(12.0), theme::TEXT_FAINT);
         }
     }

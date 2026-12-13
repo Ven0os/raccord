@@ -104,7 +104,7 @@ impl AudioPlayer {
                 cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin"]).args(&g.args)
                     .args(["-filter_complex", &g.filters.join(";"), "-map", "[aout]", "-f", "f32le", "-ac", "2", "-ar", "48000", "pipe:1"])
                     .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-                let mut c = cmd.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "ffmpeg est introuvable. Installez ffmpeg et ajoutez-le au PATH.".to_string() } else { format!("Impossible de lancer ffmpeg : {e}") })?;
+                let mut c = cmd.spawn().map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { crate::i18n::t("ffmpeg est introuvable. Installez ffmpeg et ajoutez-le au PATH.", "ffmpeg not found. Install ffmpeg and add it to the PATH.").to_string() } else { if crate::i18n::english() { format!("Cannot start ffmpeg: {e}") } else { format!("Impossible de lancer ffmpeg : {e}") } })?;
                 let mut out = c.stdout.take().unwrap();
                 child = Some(ChildGuard::new(c));
                 std::thread::Builder::new().name("audio-pipe".into()).spawn(move || {
@@ -125,7 +125,7 @@ impl AudioPlayer {
                     if whole > 0 {
                         let _ = pcm_tx.send(raw[..whole].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect());
                     }
-                }).map_err(|e| format!("Impossible de lancer la lecture audio : {e}"))?;
+                }).map_err(|e| if crate::i18n::english() { format!("Cannot start audio playback: {e}") } else { format!("Impossible de lancer la lecture audio : {e}") })?;
             }
             None => drop(pcm_tx), // Silent timeline: the source plays counted silence.
         }
@@ -142,7 +142,7 @@ impl AudioPlayer {
                 }
                 Err(_) => nd.store(true, Ordering::Relaxed),
             }
-        }).map_err(|e| format!("Impossible de lancer la lecture audio : {e}"))?;
+        }).map_err(|e| if crate::i18n::english() { format!("Cannot start audio playback: {e}") } else { format!("Impossible de lancer la lecture audio : {e}") })?;
         Ok(Self { shared, no_device, child, _stop_tx: stop_tx })
     }
     /// Seconds of audio actually played since start; None until sound has begun (or if there is no device).

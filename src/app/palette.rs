@@ -55,64 +55,64 @@ pub fn fold(s: &str) -> String {
 pub fn entries() -> Vec<Entry> {
     let e = |cmd, label: &str, keys, icon, extra| Entry { cmd, label: label.to_string(), keys, icon, extra };
     let mut v = vec![
-        e(Cmd::Import, "Importer des médias…", "Ctrl+I", icon::IMPORT, "ajouter fichier video son image"),
-        e(Cmd::Export, "Exporter la vidéo…", "Ctrl+E", icon::EXPORT, "rendu mp4 gif mp3 enregistrer film"),
-        e(Cmd::PlayPause, "Lecture / pause", "Espace", icon::PLAY, "lire jouer play"),
-        e(Cmd::Split, "Scinder le clip", "S", icon::CUT, "couper diviser"),
-        e(Cmd::SplitAll, "Scinder toutes les pistes", "Maj+S", icon::CUT, "couper diviser tout"),
-        e(Cmd::Lift, "Retirer entre entrée et sortie", ";", icon::DELETE, "lift lever supprimer plage garder trou"),
-        e(Cmd::Extract, "Extraire entre entrée et sortie", "'", icon::CUT, "extract supprimer plage refermer resserrer"),
-        e(Cmd::PasteAttrs, "Coller les attributs", "Ctrl+Alt+V", icon::COPY, "effets cadrage opacite son appliquer"),
-        e(Cmd::GoIn, "Aller au point d’entrée", "Maj+I", icon::PREV_MARK, "debut in"),
-        e(Cmd::GoOut, "Aller au point de sortie", "Maj+O", icon::NEXT_MARK, "fin out"),
-        e(Cmd::Notes, "Nouveautés de cette version", "", icon::INFO, "patch note changelog version mise a jour"),
-        e(Cmd::Update, "Rechercher une mise à jour", "", icon::UPDATE, "version nouvelle telecharger installer"),
-        e(Cmd::TrimStart, "Couper le début jusqu’à la tête de lecture", "Q", icon::CUT, "raccourcir rogner resserrer"),
-        e(Cmd::TrimEnd, "Couper la fin jusqu’à la tête de lecture", "W", icon::CUT, "raccourcir rogner resserrer"),
-        e(Cmd::Delete, "Supprimer le clip", "Suppr", icon::DELETE, "effacer retirer"),
-        e(Cmd::RippleDelete, "Supprimer le clip et resserrer la piste", "Maj+Suppr", icon::DELETE, "effacer trou"),
-        e(Cmd::Duplicate, "Dupliquer le clip", "Ctrl+D", icon::COPY, "copie"),
-        e(Cmd::Copy, "Copier le clip", "Ctrl+C", icon::COPY, ""),
-        e(Cmd::Paste, "Coller à la tête de lecture", "Ctrl+V", icon::COPY, ""),
-        e(Cmd::Undo, "Annuler", "Ctrl+Z", icon::UNDO, "retour"),
-        e(Cmd::Redo, "Rétablir", "Ctrl+Y", icon::REDO, "refaire"),
-        e(Cmd::Save, "Enregistrer le projet", "Ctrl+S", icon::SAVE, "sauvegarder"),
-        e(Cmd::SaveAs, "Enregistrer le projet sous…", "Ctrl+Maj+S", icon::SAVE, "sauvegarder copie"),
-        e(Cmd::Open, "Ouvrir un projet…", "Ctrl+O", icon::OPEN, "charger"),
-        e(Cmd::New, "Nouveau projet", "", icon::NEW, "vide"),
-        e(Cmd::Record, "Enregistrer l’écran…", "", icon::RECORD, "capture video ecran micro"),
-        e(Cmd::Still, "Capturer l’image (PNG)…", "", icon::CAMERA, "photo instantane"),
-        e(Cmd::GoStart, "Aller au début", "Origine", icon::SKIP_BACK, ""),
-        e(Cmd::GoEnd, "Aller à la fin", "Fin", icon::SKIP_FWD, ""),
-        e(Cmd::Marker, "Ajouter un marqueur", "M", icon::FLAG, "repere"),
-        e(Cmd::MarkIn, "Début de la partie à exporter", "I", icon::FLAG, "point entree"),
-        e(Cmd::MarkOut, "Fin de la partie à exporter", "O", icon::FLAG, "point sortie"),
-        e(Cmd::ClearInOut, "Tout exporter (effacer début et fin de partie)", "Maj+X", icon::FLAG, "entree sortie"),
-        e(Cmd::Freeze, "Arrêt sur image", "F", icon::PHOTO, "figer pause image fixe"),
-        e(Cmd::Reverse, "Inverser le clip (lecture à l’envers)", "Ctrl+R", icon::REDO, "envers rembobiner"),
-        e(Cmd::Detach, "Détacher l’audio du clip", "Ctrl+L", icon::MUSIC, "son separer"),
-        e(Cmd::Grid, "Grille de cadrage", "G", icon::GRID, "tiers zones securite guides"),
-        e(Cmd::Snap, "Activer ou couper le magnétisme", "N", icon::FIT, "aimant accrocher"),
-        e(Cmd::FitTimeline, "Afficher tout le montage", "Maj+Z", icon::FIT, "zoom timeline"),
-        e(Cmd::VideoTrack, "Ajouter une piste vidéo", "", icon::ADD, ""),
-        e(Cmd::AudioTrack, "Ajouter une piste audio", "", icon::ADD, "son"),
-        e(Cmd::Lien, "Lien IA (MCP) : piloter Raccord avec Claude…", "", icon::LINK, "intelligence artificielle assistant chat"),
-        e(Cmd::Help, "Raccourcis clavier", "F1", icon::INFO, "aide clavier"),
+        e(Cmd::Import, crate::i18n::t("Importer des médias…", "Import media…"), "Ctrl+I", icon::IMPORT, crate::i18n::t("ajouter fichier video son image", "add file video sound image ajouter")),
+        e(Cmd::Export, crate::i18n::t("Exporter la vidéo…", "Export the video…"), "Ctrl+E", icon::EXPORT, crate::i18n::t("rendu mp4 gif mp3 enregistrer film", "render mp4 gif mp3 save movie")),
+        e(Cmd::PlayPause, crate::i18n::t("Lecture / pause", "Play / pause"), crate::i18n::t("Espace", "Space"), icon::PLAY, crate::i18n::t("lire jouer play", "play read lire")),
+        e(Cmd::Split, crate::i18n::t("Scinder le clip", "Split the clip"), "S", icon::CUT, crate::i18n::t("couper diviser", "cut divide")),
+        e(Cmd::SplitAll, crate::i18n::t("Scinder toutes les pistes", "Split all tracks"), crate::i18n::t("Maj+S", "Shift+S"), icon::CUT, crate::i18n::t("couper diviser tout", "cut divide all")),
+        e(Cmd::Lift, crate::i18n::t("Retirer entre entrée et sortie", "Lift between in and out"), ";", icon::DELETE, crate::i18n::t("lift lever supprimer plage garder trou", "lift remove range keep gap")),
+        e(Cmd::Extract, crate::i18n::t("Extraire entre entrée et sortie", "Extract between in and out"), "'", icon::CUT, crate::i18n::t("extract supprimer plage refermer resserrer", "extract remove range close gap")),
+        e(Cmd::PasteAttrs, crate::i18n::t("Coller les attributs", "Paste attributes"), "Ctrl+Alt+V", icon::COPY, crate::i18n::t("effets cadrage opacite son appliquer", "effects framing opacity sound apply")),
+        e(Cmd::GoIn, crate::i18n::t("Aller au point d’entrée", "Go to the in point"), crate::i18n::t("Maj+I", "Shift+I"), icon::PREV_MARK, crate::i18n::t("debut in", "start in")),
+        e(Cmd::GoOut, crate::i18n::t("Aller au point de sortie", "Go to the out point"), crate::i18n::t("Maj+O", "Shift+O"), icon::NEXT_MARK, crate::i18n::t("fin out", "end out")),
+        e(Cmd::Notes, crate::i18n::t("Nouveautés de cette version", "What's new in this version"), "", icon::INFO, crate::i18n::t("patch note changelog version mise a jour", "patch notes changelog version update")),
+        e(Cmd::Update, crate::i18n::t("Rechercher une mise à jour", "Check for an update"), "", icon::UPDATE, crate::i18n::t("version nouvelle telecharger installer", "version new download install")),
+        e(Cmd::TrimStart, crate::i18n::t("Couper le début jusqu’à la tête de lecture", "Trim the start up to the playhead"), "Q", icon::CUT, crate::i18n::t("raccourcir rogner resserrer", "shorten trim ripple")),
+        e(Cmd::TrimEnd, crate::i18n::t("Couper la fin jusqu’à la tête de lecture", "Trim the end up to the playhead"), "W", icon::CUT, crate::i18n::t("raccourcir rogner resserrer", "shorten trim ripple")),
+        e(Cmd::Delete, crate::i18n::t("Supprimer le clip", "Delete the clip"), crate::i18n::t("Suppr", "Del"), icon::DELETE, crate::i18n::t("effacer retirer", "erase remove")),
+        e(Cmd::RippleDelete, crate::i18n::t("Supprimer le clip et resserrer la piste", "Delete the clip and close the gap"), crate::i18n::t("Maj+Suppr", "Shift+Del"), icon::DELETE, crate::i18n::t("effacer trou", "erase gap")),
+        e(Cmd::Duplicate, crate::i18n::t("Dupliquer le clip", "Duplicate the clip"), "Ctrl+D", icon::COPY, "copie"),
+        e(Cmd::Copy, crate::i18n::t("Copier le clip", "Copy the clip"), "Ctrl+C", icon::COPY, ""),
+        e(Cmd::Paste, crate::i18n::t("Coller à la tête de lecture", "Paste at the playhead"), "Ctrl+V", icon::COPY, ""),
+        e(Cmd::Undo, crate::i18n::t("Annuler", "Cancel"), "Ctrl+Z", icon::UNDO, "retour"),
+        e(Cmd::Redo, crate::i18n::t("Rétablir", "Redo"), "Ctrl+Y", icon::REDO, "refaire"),
+        e(Cmd::Save, crate::i18n::t("Enregistrer le projet", "Save the project"), "Ctrl+S", icon::SAVE, "sauvegarder"),
+        e(Cmd::SaveAs, crate::i18n::t("Enregistrer le projet sous…", "Save the project as…"), crate::i18n::t("Ctrl+Maj+S", "Ctrl+Shift+S"), icon::SAVE, crate::i18n::t("sauvegarder copie", "save copy")),
+        e(Cmd::Open, crate::i18n::t("Ouvrir un projet…", "Open a project…"), "Ctrl+O", icon::OPEN, "charger"),
+        e(Cmd::New, crate::i18n::t("Nouveau projet", "New project"), "", icon::NEW, "vide"),
+        e(Cmd::Record, crate::i18n::t("Enregistrer l’écran…", "Record the screen…"), "", icon::RECORD, crate::i18n::t("capture video ecran micro", "capture video screen microphone")),
+        e(Cmd::Still, crate::i18n::t("Capturer l’image (PNG)…", "Capture the picture (PNG)…"), "", icon::CAMERA, crate::i18n::t("photo instantane", "photo snapshot still")),
+        e(Cmd::GoStart, crate::i18n::t("Aller au début", "Go to the start"), crate::i18n::t("Origine", "Home"), icon::SKIP_BACK, ""),
+        e(Cmd::GoEnd, crate::i18n::t("Aller à la fin", "Go to the end"), crate::i18n::t("Fin", "End"), icon::SKIP_FWD, ""),
+        e(Cmd::Marker, crate::i18n::t("Ajouter un marqueur", "Add a marker"), "M", icon::FLAG, "repere"),
+        e(Cmd::MarkIn, crate::i18n::t("Début de la partie à exporter", "Start of the part to export"), "I", icon::FLAG, crate::i18n::t("point entree", "in point")),
+        e(Cmd::MarkOut, crate::i18n::t("Fin de la partie à exporter", "End of the part to export"), "O", icon::FLAG, crate::i18n::t("point sortie", "out point")),
+        e(Cmd::ClearInOut, crate::i18n::t("Tout exporter (effacer début et fin de partie)", "Export everything (clear the start and end of the part)"), crate::i18n::t("Maj+X", "Shift+X"), icon::FLAG, crate::i18n::t("entree sortie", "in out")),
+        e(Cmd::Freeze, crate::i18n::t("Arrêt sur image", "Freeze frame"), "F", icon::PHOTO, crate::i18n::t("figer pause image fixe", "freeze pause still picture")),
+        e(Cmd::Reverse, crate::i18n::t("Inverser le clip (lecture à l’envers)", "Reverse the clip (play backwards)"), "Ctrl+R", icon::REDO, crate::i18n::t("envers rembobiner", "backwards rewind")),
+        e(Cmd::Detach, crate::i18n::t("Détacher l’audio du clip", "Detach the clip's audio"), "Ctrl+L", icon::MUSIC, crate::i18n::t("son separer", "sound separate")),
+        e(Cmd::Grid, crate::i18n::t("Grille de cadrage", "Framing grid"), "G", icon::GRID, crate::i18n::t("tiers zones securite guides", "thirds safe areas guides")),
+        e(Cmd::Snap, crate::i18n::t("Activer ou couper le magnétisme", "Turn snapping on or off"), "N", icon::FIT, crate::i18n::t("aimant accrocher", "magnet snap")),
+        e(Cmd::FitTimeline, crate::i18n::t("Afficher tout le montage", "Show the whole edit"), crate::i18n::t("Maj+Z", "Shift+Z"), icon::FIT, "zoom timeline"),
+        e(Cmd::VideoTrack, crate::i18n::t("Ajouter une piste vidéo", "Add a video track"), "", icon::ADD, ""),
+        e(Cmd::AudioTrack, crate::i18n::t("Ajouter une piste audio", "Add an audio track"), "", icon::ADD, "son"),
+        e(Cmd::Lien, crate::i18n::t("Lien IA (MCP) : piloter Raccord avec Claude…", "AI link (MCP): drive Raccord with Claude…"), "", icon::LINK, crate::i18n::t("intelligence artificielle assistant chat", "artificial intelligence assistant chat")),
+        e(Cmd::Help, crate::i18n::t("Raccourcis clavier", "Keyboard shortcuts"), "F1", icon::INFO, crate::i18n::t("aide clavier", "help keyboard")),
     ];
     for (i, p) in library::title_presets().iter().enumerate() {
-        v.push(Entry { cmd: Cmd::Title(i), label: format!("Titre : {}", p.name), keys: "", icon: icon::TEXT, extra: "texte ajouter" });
+        v.push(Entry { cmd: Cmd::Title(i), label: (if crate::i18n::english() { format!("Title: {}", crate::i18n::tr(p.name)) } else { format!("Titre : {}", p.name) }), keys: "", icon: icon::TEXT, extra: crate::i18n::t("texte ajouter", "text add") });
     }
     for k in ShapeKind::ALL {
-        v.push(Entry { cmd: Cmd::Shape(k), label: format!("Forme : {}", k.label()), keys: "", icon: icon::SHAPES, extra: "annotation ajouter" });
+        v.push(Entry { cmd: Cmd::Shape(k), label: (if crate::i18n::english() { format!("Shape: {}", k.label()) } else { format!("Forme : {}", k.label()) }), keys: "", icon: icon::SHAPES, extra: crate::i18n::t("annotation ajouter", "annotation add") });
     }
     for k in EffectPreset::ALL {
-        v.push(Entry { cmd: Cmd::Effect(k), label: format!("Effet : {}", k.label()), keys: "", icon: icon::EFFECTS, extra: "filtre couleur image" });
+        v.push(Entry { cmd: Cmd::Effect(k), label: (if crate::i18n::english() { format!("Effect: {}", k.label()) } else { format!("Effet : {}", k.label()) }), keys: "", icon: icon::EFFECTS, extra: crate::i18n::t("filtre couleur image", "filter colour picture") });
     }
     for k in TransitionKind::ALL {
-        v.push(Entry { cmd: Cmd::Transition(k), label: format!("Transition : {}", k.label()), keys: "", icon: icon::TRANSITIONS, extra: "clip selectionne coupe" });
+        v.push(Entry { cmd: Cmd::Transition(k), label: (if crate::i18n::english() { format!("Transition: {}", k.label()) } else { format!("Transition : {}", k.label()) }), keys: "", icon: icon::TRANSITIONS, extra: crate::i18n::t("clip selectionne coupe", "selected clip cut") });
     }
     for k in TransitionKind::ALL {
-        v.push(Entry { cmd: Cmd::TransitionAll(k), label: format!("Transition sur toutes les coupes : {}", k.label()), keys: "", icon: icon::TRANSITIONS, extra: "partout" });
+        v.push(Entry { cmd: Cmd::TransitionAll(k), label: (if crate::i18n::english() { format!("Transition on every cut: {}", k.label()) } else { format!("Transition sur toutes les coupes : {}", k.label()) }), keys: "", icon: icon::TRANSITIONS, extra: "partout" });
     }
     v
 }
@@ -162,7 +162,7 @@ impl App {
             Cmd::GoIn => self.go_to_mark(false),
             Cmd::GoOut => self.go_to_mark(true),
             Cmd::Update => if self.update.is_some() { self.start_update() } else {
-                self.toasts.info("Recherche d’une mise à jour…");
+                self.toasts.info(crate::i18n::t("Recherche d’une mise à jour…", "Checking for an update…"));
                 self.workers.spawn(|| Done::Update(true, crate::update::check()));
             },
             Cmd::TrimStart => self.ripple_trim_at(true),
@@ -184,7 +184,7 @@ impl App {
             Cmd::Grid => self.grid ^= true,
             Cmd::Snap => {
                 self.timeline.snap ^= true;
-                self.toasts.info(if self.timeline.snap { "Magnétisme activé." } else { "Magnétisme désactivé." });
+                self.toasts.info(if self.timeline.snap { crate::i18n::t("Magnétisme activé.", "Snapping on.") } else { crate::i18n::t("Magnétisme désactivé.", "Snapping off.") });
             }
             Cmd::FitTimeline => self.timeline.fit(&self.project),
             Cmd::VideoTrack | Cmd::AudioTrack => {
@@ -218,7 +218,7 @@ impl App {
                 if up { self.palette.sel = self.palette.sel.saturating_sub(1); }
                 ui.horizontal(|ui| {
                     ui.label(egui::RichText::new(icon::SEARCH).font(theme::icon_font(16.0)).color(theme::TEXT_DIM));
-                    let te = ui.add(egui::TextEdit::singleline(&mut self.palette.query).hint_text("Rechercher une action : scinder, fondu, exporter…")
+                    let te = ui.add(egui::TextEdit::singleline(&mut self.palette.query).hint_text(crate::i18n::t("Rechercher une action : scinder, fondu, exporter…", "Search for an action: split, fade, export…"))
                         .font(FontId::proportional(15.0)).frame(egui::Frame::NONE).desired_width(f32::INFINITY));
                     if std::mem::take(&mut self.palette.focus) { te.request_focus(); }
                     if te.changed() { self.palette.sel = 0; }
@@ -226,7 +226,7 @@ impl App {
                 ui.separator();
                 if hits.is_empty() {
                     ui.add_space(6.0);
-                    ui.label(egui::RichText::new("Aucune action ne correspond.").color(theme::TEXT_FAINT));
+                    ui.label(egui::RichText::new(crate::i18n::t("Aucune action ne correspond.", "No action matches.")).color(theme::TEXT_FAINT));
                     ui.add_space(6.0);
                 }
                 egui::ScrollArea::vertical().max_height(380.0).auto_shrink([false, true]).show(ui, |ui| {

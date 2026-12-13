@@ -19,6 +19,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 mod ia;
+mod jobs;
 mod manip;
 mod palette;
 
@@ -43,7 +44,7 @@ pub const FREEZE_SECONDS: f64 = 2.0;
 
 /// Run engine code, turning a panic into an error (engine bugs must not kill the UI).
 pub fn guard<T>(f: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
-    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("erreur interne".into()))
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err(crate::i18n::t("erreur interne", "internal error").into()))
 }
 
 pub fn frame_to_image(f: &Frame) -> ColorImage {
@@ -64,12 +65,13 @@ pub fn data_dir(sub: &str) -> PathBuf {
 
 pub fn autosave_path() -> PathBuf { local_base().join(APP_NAME).join("autosave.json") }
 /// Autosave of the app's former name (migration source).
-fn legacy_autosave_path() -> PathBuf { local_base().join("Montage").join("autosave.json") }
+fn legacy_autosave_path() -> PathBuf { local_base().join(crate::i18n::t("Montage", "Edit")).join("autosave.json") }
 
 /// Length of the recent projects list.
 const RECENT_MAX: usize = 8;
 /// What this version adds and fixes, shown once after an update (NOUVEAUTES.md, also the release notes).
 pub const PATCH_NOTES: &str = include_str!("../NOUVEAUTES.md");
+pub const PATCH_NOTES_EN: &str = include_str!("../WHATS_NEW.md");
 /// Last version whose notes were shown.
 fn seen_path() -> PathBuf { local_base().join(APP_NAME).join("version_vue.txt") }
 
@@ -106,14 +108,14 @@ fn autosave_to_load(new: &Path, old: &Path) -> Option<PathBuf> {
 }
 
 fn load_project(path: &Path) -> Result<Project, String> {
-    let s = std::fs::read_to_string(path).map_err(|e| format!("Lecture impossible : {e}"))?;
-    serde_json::from_str(&s).map_err(|e| format!("Projet invalide : {e}"))
+    let s = std::fs::read_to_string(path).map_err(|e| if crate::i18n::english() { format!("Cannot read: {e}") } else { format!("Lecture impossible : {e}") })?;
+    serde_json::from_str(&s).map_err(|e| if crate::i18n::english() { format!("Invalid project: {e}") } else { format!("Projet invalide : {e}") })
 }
 
 fn write_project(path: &Path, p: &Project) -> Result<(), String> {
     if let Some(d) = path.parent() { let _ = std::fs::create_dir_all(d); }
     let s = serde_json::to_string_pretty(p).map_err(|e| e.to_string())?;
-    std::fs::write(path, s).map_err(|e| format!("Écriture impossible : {e}"))
+    std::fs::write(path, s).map_err(|e| if crate::i18n::english() { format!("Cannot write: {e}") } else { format!("Écriture impossible : {e}") })
 }
 
 fn stamp() -> String {
@@ -188,15 +190,15 @@ pub fn new_track_name(p: &Project, kind: TrackKind) -> String {
 
 /// Adds a track. Video tracks go on top (index 0), audio tracks at the bottom. Returns its index.
 pub fn add_track(p: &mut Project, kind: TrackKind) -> usize {
-    let t = Track { name: new_track_name(p, kind), kind, muted: false, hidden: false, locked: false, clips: vec![] };
+    let t = Track::new(&new_track_name(p, kind), kind);
     if kind == TrackKind::Video { p.tracks.insert(0, t); 0 } else { p.tracks.push(t); p.tracks.len() - 1 }
 }
 
 /// Removes a track unless it is the last of its kind.
 pub fn remove_track(p: &mut Project, ti: usize) -> Result<(), String> {
-    let Some(k) = p.tracks.get(ti).map(|t| t.kind) else { return Err("Piste introuvable.".into()) };
+    let Some(k) = p.tracks.get(ti).map(|t| t.kind) else { return Err(crate::i18n::t("Piste introuvable.", "Track not found.").into()) };
     if p.tracks.iter().filter(|t| t.kind == k).count() <= 1 {
-        return Err(if k == TrackKind::Video { "Il faut garder au moins une piste vidéo.".into() } else { "Il faut garder au moins une piste audio.".into() });
+        return Err(if k == TrackKind::Video { crate::i18n::t("Il faut garder au moins une piste vidéo.", "Keep at least one video track.").into() } else { crate::i18n::t("Il faut garder au moins une piste audio.", "Keep at least one audio track.").into() });
     }
     p.tracks.remove(ti);
     Ok(())
@@ -231,11 +233,11 @@ pub fn set_in_out(p: &mut Project, out: bool, t: f64) {
 /// volume, fades and cleanup); the video clip becomes silent. Uses the first unlocked audio track with
 /// room at that time, else adds one. Returns the new clip's id.
 pub fn detach_audio(p: &mut Project, id: u64) -> Result<u64, String> {
-    let (ti, ci) = find_clip(p, id).ok_or_else(|| "Clip introuvable.".to_string())?;
+    let (ti, ci) = find_clip(p, id).ok_or_else(|| crate::i18n::t("Clip introuvable.", "Clip not found.").to_string())?;
     let c = p.tracks[ti].clips[ci].clone();
     let has_sound = c.media_id.and_then(|m| p.media(m)).is_some_and(|m| m.kind == MediaType::Video && m.has_audio);
-    if p.tracks[ti].kind != TrackKind::Video || !has_sound { return Err("Seuls les clips vidéo avec du son ont un audio à détacher.".into()); }
-    if c.volume <= 0.0 { return Err("Le son de ce clip est déjà coupé ou détaché.".into()); }
+    if p.tracks[ti].kind != TrackKind::Video || !has_sound { return Err(crate::i18n::t("Seuls les clips vidéo avec du son ont un audio à détacher.", "Only video clips with sound have audio to detach.").into()); }
+    if c.volume <= 0.0 { return Err(crate::i18n::t("Le son de ce clip est déjà coupé ou détaché.", "This clip's sound is already muted or detached.").into()); }
     let fits = |p: &Project, t: usize| (p.free_start(t, c.start, c.duration(), None) - c.start).abs() < 1e-6;
     let at = (0..p.tracks.len()).find(|&t| p.tracks[t].kind == TrackKind::Audio && !p.tracks[t].locked && fits(p, t))
         .unwrap_or_else(|| add_track(p, TrackKind::Audio));
@@ -359,7 +361,7 @@ pub fn add_subtitles(p: &mut Project, cues: &[crate::subtitles::Cue]) -> (usize,
     let pr = presets.iter().find(|t| t.name == "Sous-titre").unwrap_or(&presets[0]);
     let (style, y) = (pr.title.clone(), pr.y * p.height as f32);
     let ti = add_track(p, TrackKind::Video);
-    p.tracks[ti].name = "Sous-titres".into();
+    p.tracks[ti].name = crate::i18n::t("Sous-titres", "Subtitles").into();
     let min = 1.0 / p.fps.max(1) as f64;
     let mut n = 0;
     for cue in cues {
@@ -377,8 +379,9 @@ pub fn add_subtitles(p: &mut Project, cues: &[crate::subtitles::Cue]) -> (usize,
 /* ---------------- export presets ---------------- */
 
 /// (name, description, format, height, quality).
-pub const EXPORT_PRESETS: [(&str, &str, Format, u32, Quality); 6] = [
+pub const EXPORT_PRESETS: [(&str, &str, Format, u32, Quality); 7] = [
     ("YouTube 1080p", "MP4 · 1080p · haute qualité", Format::Mp4, 1080, Quality::Haute),
+    ("TikTok · Reels · Shorts", "MP4 · vertical 1080 × 1920 · haute qualité", Format::Mp4, 1920, Quality::Haute),
     ("Web léger", "MP4 · 720p · standard", Format::Mp4, 720, Quality::Standard),
     ("Master 4K", "MP4 · 2160p · haute qualité", Format::Mp4, 2160, Quality::Haute),
     ("Brouillon", "MP4 · 480p · rapide", Format::Mp4, 480, Quality::Rapide),
@@ -415,6 +418,7 @@ pub const SHORTCUTS: &[(&str, &str)] = &[
     ("Ctrl+Z / Ctrl+Y", "annuler / rétablir"),
     ("Ctrl+S / Ctrl+Maj+S / Ctrl+O", "enregistrer / enregistrer sous / ouvrir"),
     ("Ctrl+I / Ctrl+E", "importer / exporter"),
+    ("Ctrl+A", "sélectionner tous les clips · Ctrl+clic ou rectangle : plusieurs clips"),
     ("F1", "cette aide"),
 ];
 
@@ -541,19 +545,19 @@ impl Workers {
     }
     pub fn dialog(&self, kind: DialogKind) {
         self.spawn(move || {
-            let json = ("Projet Raccord", &["json"][..]);
+            let json = (crate::i18n::t("Projet Raccord", "Raccord project"), &["json"][..]);
             let r: Vec<PathBuf> = match kind {
-                DialogKind::Import => rfd::FileDialog::new().set_title("Importer des médias")
-                    .add_filter("Médias", &["mp4", "mov", "mkv", "webm", "avi", "m4v", "mp3", "wav", "m4a", "aac", "ogg", "flac", "png", "jpg", "jpeg", "bmp", "gif", "webp"])
-                    .add_filter("Tous les fichiers", &["*"]).pick_files().unwrap_or_default(),
-                DialogKind::Open => rfd::FileDialog::new().set_title("Ouvrir un projet").add_filter(json.0, json.1).pick_file().into_iter().collect(),
-                DialogKind::SaveAs => rfd::FileDialog::new().set_title("Enregistrer le projet").add_filter(json.0, json.1).set_file_name("projet.json").save_file().into_iter().collect(),
+                DialogKind::Import => rfd::FileDialog::new().set_title(crate::i18n::t("Importer des médias", "Import media"))
+                    .add_filter(crate::i18n::t("Médias", "Media"), &["mp4", "mov", "mkv", "webm", "avi", "m4v", "mp3", "wav", "m4a", "aac", "ogg", "flac", "png", "jpg", "jpeg", "bmp", "gif", "webp"])
+                    .add_filter(crate::i18n::t("Tous les fichiers", "All files"), &["*"]).pick_files().unwrap_or_default(),
+                DialogKind::Open => rfd::FileDialog::new().set_title(crate::i18n::t("Ouvrir un projet", "Open a project")).add_filter(json.0, json.1).pick_file().into_iter().collect(),
+                DialogKind::SaveAs => rfd::FileDialog::new().set_title(crate::i18n::t("Enregistrer le projet", "Save the project")).add_filter(json.0, json.1).set_file_name("projet.json").save_file().into_iter().collect(),
                 DialogKind::Export(f) => {
-                    let (name, ext) = match f { Format::Mp4 => ("Vidéo MP4", "mp4"), Format::Gif => ("Image animée GIF", "gif"), Format::Mp3 => ("Audio MP3", "mp3") };
-                    rfd::FileDialog::new().set_title("Exporter").add_filter(name, &[ext]).set_file_name(format!("montage.{ext}")).save_file().into_iter().collect()
+                    let (name, ext) = match f { Format::Mp4 => (crate::i18n::t("Vidéo MP4", "MP4 video"), "mp4"), Format::Gif => (crate::i18n::t("Image animée GIF", "Animated GIF"), "gif"), Format::Mp3 => (crate::i18n::t("Audio MP3", "MP3 audio"), "mp3") };
+                    rfd::FileDialog::new().set_title(crate::i18n::t("Exporter", "Export")).add_filter(name, &[ext]).set_file_name(format!("montage.{ext}")).save_file().into_iter().collect()
                 }
-                DialogKind::Subtitles => rfd::FileDialog::new().set_title("Importer des sous-titres").add_filter("Sous-titres", &["srt", "vtt"]).pick_file().into_iter().collect(),
-                DialogKind::Still => rfd::FileDialog::new().set_title("Capturer l’image").add_filter("Image PNG", &["png"]).set_file_name("image.png").save_file().into_iter().collect(),
+                DialogKind::Subtitles => rfd::FileDialog::new().set_title(crate::i18n::t("Importer des sous-titres", "Import subtitles")).add_filter(crate::i18n::t("Sous-titres", "Subtitles"), &["srt", "vtt"]).pick_file().into_iter().collect(),
+                DialogKind::Still => rfd::FileDialog::new().set_title(crate::i18n::t("Capturer l’image", "Capture the picture")).add_filter(crate::i18n::t("Image PNG", "PNG picture"), &["png"]).set_file_name("image.png").save_file().into_iter().collect(),
             };
             Done::Dialog(kind, r)
         });
@@ -701,6 +705,8 @@ pub struct App {
     lien_open: bool,
     palette: palette::Palette,
     preview_drag: Option<manip::PreviewDrag>,
+    /// Several selected clips, keyframes, long jobs, voice-over.
+    x: jobs::Extra,
 }
 
 /// Stereo level meter: two thin bars, green up to -12 dB, amber up to -3 dB, red above.
@@ -717,7 +723,7 @@ fn vu_meter(ui: &mut egui::Ui, peaks: [f32; 2]) {
             if b > a { p.rect_filled(Rect::from_min_max(pos2(x(a), bar.top()), pos2(x(b), bar.bottom())), 0.0, col); }
         }
     }
-    resp.on_hover_text("Niveau du son (crête, de -48 à 0 dB) : restez sous le rouge");
+    resp.on_hover_text(crate::i18n::t("Niveau du son (crête, de -48 à 0 dB) : restez sous le rouge", "Sound level (peak, from -48 to 0 dB): stay below the red"));
 }
 
 impl App {
@@ -747,7 +753,7 @@ impl App {
                 if let Some(p) = autosave_to_load(&autosave_path(), &legacy_autosave_path()) {
                     match load_project(&p) {
                         Ok(pr) => project = pr,
-                        Err(e) => toasts.error(format!("Sauvegarde automatique illisible. {e}")),
+                        Err(e) => toasts.error(if crate::i18n::english() { format!("Unreadable autosave. {e}") } else { format!("Sauvegarde automatique illisible. {e}") }),
                     }
                 }
             }
@@ -763,6 +769,7 @@ impl App {
             missing_tools: vec![], tools_recheck: false, update: None, updating: false, shuttle: None, auto_queue: vec![], auto_add: crate::config::get().ajouter_au_montage_a_l_import,
             recents: if no_state { vec![] } else { load_recents() }, open_recents: false,
             no_state, link: None, ai_enabled: true, ai_log: vec![], ai_last: None, ai_queue: vec![], lien_open: false, palette: Default::default(), preview_drag: None,
+            x: Default::default(),
         };
         if is_shot {
             app.playhead = at.unwrap_or(3.0);
@@ -770,7 +777,7 @@ impl App {
             match dialog.as_deref() {
                 Some("export") => app.export = Some(ExportUi::Setup),
                 Some("record") => { app.rec_panel = true; app.mics = Some(vec![]); }
-                Some("toast") => { app.toasts.ok("Projet enregistré."); app.toasts.info("Transition ajoutée."); app.toasts.error("Import impossible : format inconnu."); }
+                Some("toast") => { app.toasts.ok(crate::i18n::t("Projet enregistré.", "Project saved.")); app.toasts.info(crate::i18n::t("Transition ajoutée.", "Transition added.")); app.toasts.error(crate::i18n::t("Import impossible : format inconnu.", "Cannot import: unknown format.")); }
                 Some("ffmpeg") => app.missing_tools = vec!["ffmpeg", "ffprobe"],
                 Some("update") => app.update = Some(crate::update::Release { version: "0.2.0".into(), url: None }),
                 Some("help") => app.help_open = true,
@@ -814,13 +821,13 @@ impl App {
                 ui.label(egui::RichText::new(icon::WARNING).font(theme::icon_font(18.0)).color(amber));
                 ui.add_space(4.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if theme::button(ui, None, "Vérifier", true, true).on_hover_text("Chercher ffmpeg à nouveau").clicked() { self.check_tools(true); }
-                    if theme::button(ui, None, "Télécharger", false, true).on_hover_text("Ouvre ffmpeg.org dans le navigateur").clicked() {
+                    if theme::button(ui, None, crate::i18n::t("Vérifier", "Check"), true, true).on_hover_text(crate::i18n::t("Chercher ffmpeg à nouveau", "Look for ffmpeg again")).clicked() { self.check_tools(true); }
+                    if theme::button(ui, None, crate::i18n::t("Télécharger", "Download"), false, true).on_hover_text(crate::i18n::t("Ouvre ffmpeg.org dans le navigateur", "Opens ffmpeg.org in the browser")).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab("https://ffmpeg.org/download.html"));
                     }
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                        ui.label(egui::RichText::new(format!("{} introuvable", self.missing_tools.join(" et "))).font(theme::semibold(13.5)).color(theme::TEXT));
-                        ui.label(egui::RichText::new(format!("Sans ffmpeg, Raccord ne peut ni importer, ni lire les vidéos, ni exporter. {}, puis cliquez sur « Vérifier ».", media::INSTALL_HINT)).small().color(theme::TEXT_DIM));
+                        ui.label(egui::RichText::new(if crate::i18n::english() { format!("{} not found", self.missing_tools.join(crate::i18n::t(" et ", " and "))) } else { format!("{} introuvable", self.missing_tools.join(crate::i18n::t(" et ", " and "))) }).font(theme::semibold(13.5)).color(theme::TEXT));
+                        ui.label(egui::RichText::new(if crate::i18n::english() { format!("Without ffmpeg, Raccord can neither import, play nor export videos. {}, then click « Check ».", media::INSTALL_HINT) } else { format!("Sans ffmpeg, Raccord ne peut ni importer, ni lire les vidéos, ni exporter. {}, puis cliquez sur « Vérifier ».", media::INSTALL_HINT) }).small().color(theme::TEXT_DIM));
                     });
                 });
             });
@@ -901,7 +908,7 @@ impl App {
             if next > 0.0 && self.playhead >= self.project.duration() - 1e-3 { self.playhead = 0.0; }
             self.shuttle = Some((next, Instant::now()));
         }
-        if next != 1.0 { self.toasts.info(format!("Lecture {}{}×", if next < 0.0 { "arrière " } else { "" }, next.abs())); }
+        if next != 1.0 { self.toasts.info(if crate::i18n::english() { format!("Playback {}{}×", if next < 0.0 { crate::i18n::t("arrière ", "backwards ") } else { "" }, next.abs()) } else { format!("Lecture {}{}×", if next < 0.0 { crate::i18n::t("arrière ", "backwards ") } else { "" }, next.abs()) }); }
     }
 
     fn seek(&mut self, t: f64) {
@@ -921,7 +928,7 @@ impl App {
 
     fn track_locked(&mut self, ti: usize) -> bool {
         let l = self.project.tracks.get(ti).is_some_and(|t| t.locked);
-        if l { self.toasts.info(format!("La piste {} est verrouillée.", self.project.tracks[ti].name)); }
+        if l { self.toasts.info(if crate::i18n::english() { format!("Track {} is locked.", self.project.tracks[ti].name) } else { format!("La piste {} est verrouillée.", self.project.tracks[ti].name) }); }
         l
     }
 
@@ -934,12 +941,13 @@ impl App {
 
     fn split(&mut self) {
         let t = self.time();
-        let Some(id) = self.target_clip() else { self.toasts.info("Sélectionnez un clip à scinder."); return };
+        let Some(id) = self.target_clip() else { self.toasts.info(crate::i18n::t("Sélectionnez un clip à scinder.", "Select a clip to split.")); return };
         if let Some((ti, _)) = find_clip(&self.project, id) { if self.track_locked(ti) { return; } }
-        if let Some(r) = self.project.split(id, t) { self.selected = Some(r); self.mark(); } else { self.toasts.info("La tête de lecture n’est pas dans le clip."); }
+        if let Some(r) = self.project.split(id, t) { self.selected = Some(r); self.mark(); } else { self.toasts.info(crate::i18n::t("La tête de lecture n’est pas dans le clip.", "The playhead is not inside the clip.")); }
     }
 
     fn delete_selected(&mut self, ripple: bool) {
+        if self.x.multi.len() > 1 { self.delete_group(); return; }
         let Some((ti, ci)) = self.selected.and_then(|id| find_clip(&self.project, id)) else { return };
         if self.track_locked(ti) { return; }
         if ripple { let id = self.project.tracks[ti].clips[ci].id; ripple_delete(&mut self.project, id); } else { self.project.tracks[ti].clips.remove(ci); }
@@ -948,7 +956,7 @@ impl App {
     }
 
     fn duplicate(&mut self) {
-        let Some((ti, ci)) = self.selected.and_then(|id| find_clip(&self.project, id)) else { self.toasts.info("Sélectionnez un clip à dupliquer."); return };
+        let Some((ti, ci)) = self.selected.and_then(|id| find_clip(&self.project, id)) else { self.toasts.info(crate::i18n::t("Sélectionnez un clip à dupliquer.", "Select a clip to duplicate.")); return };
         if self.track_locked(ti) { return; }
         let mut c = self.project.tracks[ti].clips[ci].clone();
         c.id = self.project.new_id();
@@ -961,15 +969,18 @@ impl App {
     }
 
     fn copy(&mut self, ctx: &Context) {
+        if self.x.multi.len() > 1 { self.copy_group(); return; }
+        self.x.group_clipboard.clear();
         if let Some((ti, ci)) = self.selected.and_then(|id| find_clip(&self.project, id)) {
             let c = self.project.tracks[ti].clips[ci].clone();
             if let Ok(s) = serde_json::to_string(&c) { ctx.copy_text(s); }
             self.clipboard = Some((ti, c));
-            self.toasts.info("Clip copié.");
+            self.toasts.info(crate::i18n::t("Clip copié.", "Clip copied."));
         }
     }
 
     fn paste(&mut self) {
+        if self.paste_group() { return; }
         let Some((ti0, mut c)) = self.clipboard.clone() else { return };
         let kind = timeline::clip_kind(&c, &self.project);
         let Some(ti) = std::iter::once(ti0).chain(0..self.project.tracks.len())
@@ -984,8 +995,8 @@ impl App {
 
     /// Ctrl+Alt+V: gives the selected clip the look and sound settings of the copied clip.
     fn paste_attributes(&mut self) {
-        let Some((_, src)) = self.clipboard.clone() else { self.toasts.info("Copiez d’abord un clip (Ctrl+C)."); return };
-        let Some((ti, ci)) = self.selected.and_then(|id| find_clip(&self.project, id)) else { self.toasts.info("Sélectionnez le clip qui reçoit les attributs."); return };
+        let Some((_, src)) = self.clipboard.clone() else { self.toasts.info(crate::i18n::t("Copiez d’abord un clip (Ctrl+C).", "Copy a clip first (Ctrl+C).")); return };
+        let Some((ti, ci)) = self.selected.and_then(|id| find_clip(&self.project, id)) else { self.toasts.info(crate::i18n::t("Sélectionnez le clip qui reçoit les attributs.", "Select the clip that receives the attributes.")); return };
         if self.track_locked(ti) { return; }
         let c = &mut self.project.tracks[ti].clips[ci];
         let d = c.duration();
@@ -996,15 +1007,15 @@ impl App {
         (c.fade_in, c.fade_out) = (src.fade_in.min(d / 2.0), src.fade_out.min(d / 2.0));
         (c.denoise, c.normalize, c.bass, c.treble) = (src.denoise, src.normalize, src.bass, src.treble);
         self.mark();
-        self.toasts.ok("Attributs collés : effets, cadrage, opacité et son.");
+        self.toasts.ok(crate::i18n::t("Attributs collés : effets, cadrage, opacité et son.", "Attributes pasted: effects, framing, opacity and sound."));
     }
 
     /// ; (lift) and ' (extract): removes what lies between the in and out points on every unlocked track.
     fn lift_extract(&mut self, close: bool) {
-        if self.project.mark_in.is_none() && self.project.mark_out.is_none() { self.toasts.info("Placez d’abord un point d’entrée (I) et de sortie (O)."); return; }
+        if self.project.mark_in.is_none() && self.project.mark_out.is_none() { self.toasts.info(crate::i18n::t("Placez d’abord un point d’entrée (I) et de sortie (O).", "Set an in point (I) and an out point (O) first.")); return; }
         let Some((a, b)) = self.project.in_out() else { return };
         let n = remove_range(&mut self.project, a, b, close);
-        if n == 0 { self.toasts.info("Rien à retirer entre l’entrée et la sortie."); return; }
+        if n == 0 { self.toasts.info(crate::i18n::t("Rien à retirer entre l’entrée et la sortie.", "Nothing to remove between the in and out points.")); return; }
         self.project.mark_in = None;
         self.project.mark_out = None;
         self.selected = None;
@@ -1012,13 +1023,13 @@ impl App {
         self.shuttle = None;
         self.seek(a);
         self.mark();
-        self.toasts.ok(if close { format!("{n} clip(s) extrait(s), le trou est refermé.") } else { format!("{n} clip(s) retiré(s).") });
+        self.toasts.ok(if close { if crate::i18n::english() { format!("{n} clip(s) extracted, the gap is closed.") } else { format!("{n} clip(s) extrait(s), le trou est refermé.") } } else { if crate::i18n::english() { format!("{n} clip(s) removed.") } else { format!("{n} clip(s) retiré(s).") } });
     }
 
     fn go_to_mark(&mut self, out: bool) {
         match if out { self.project.mark_out } else { self.project.mark_in } {
             Some(t) => { self.play = None; self.shuttle = None; self.seek(t); }
-            None => self.toasts.info(if out { "Aucun point de sortie (O)." } else { "Aucun point d’entrée (I)." }),
+            None => self.toasts.info(if out { crate::i18n::t("Aucun point de sortie (O).", "No out point (O).") } else { crate::i18n::t("Aucun point d’entrée (I).", "No in point (I).") }),
         }
     }
 
@@ -1033,9 +1044,9 @@ impl App {
     /// + on a media card: inserts it at the playhead, pushing the rest of the track to the right.
     fn insert_media(&mut self, mid: u64) {
         let Some(m) = self.project.media(mid).cloned() else { return };
-        let Some(ti) = self.media_track(mid) else { self.toasts.info("Aucune piste libre pour ce média."); return };
+        let Some(ti) = self.media_track(mid) else { self.toasts.info(crate::i18n::t("Aucune piste libre pour ce média.", "No free track for this media.")); return };
         let d = if m.kind == MediaType::Image { 5.0 } else { m.duration };
-        if d <= 0.0 { self.toasts.error("Durée du média inconnue."); return; }
+        if d <= 0.0 { self.toasts.error(crate::i18n::t("Durée du média inconnue.", "Unknown media duration.")); return; }
         let t = self.time();
         insert_gap(&mut self.project, ti, t, d);
         self.add_media_clip(mid, ti, t);
@@ -1063,12 +1074,12 @@ impl App {
     fn start_update(&mut self) {
         let Some(u) = self.update.clone() else { return };
         if self.updating { return; }
-        if cfg!(windows) && u.url.is_none() { self.toasts.error("Cette version n’a pas d’installateur : téléchargez-la sur GitHub."); return; }
+        if cfg!(windows) && u.url.is_none() { self.toasts.error(crate::i18n::t("Cette version n’a pas d’installateur : téléchargez-la sur GitHub.", "This version has no installer: download it from GitHub.")); return; }
         self.updating = true;
-        self.toasts.info(format!("Téléchargement de Raccord {}…", u.version));
+        self.toasts.info(if crate::i18n::english() { format!("Downloading Raccord {}…", u.version) } else { format!("Téléchargement de Raccord {}…", u.version) });
         #[cfg(windows)]
         if !std::env::current_exe().ok().and_then(|e| e.parent().map(crate::update::installed_copy)).unwrap_or(false) {
-            self.toasts.info("Copie portable : la version installée sera mise à jour et s’ouvrira à sa place.");
+            self.toasts.info(crate::i18n::t("Copie portable : la version installée sera mise à jour et s’ouvrira à sa place.", "Portable copy: the installed version will be updated and will open instead."));
         }
         let url = u.url.unwrap_or_default();
         self.workers.spawn(move || Done::UpdateInstalled(crate::update::install(&url)));
@@ -1077,7 +1088,7 @@ impl App {
     /// Q / W: trims the selected clip (or the one under the playhead) to the playhead and closes the gap.
     fn ripple_trim_at(&mut self, head: bool) {
         let t = self.time();
-        let Some(id) = self.target_clip() else { self.toasts.info("Sélectionnez un clip à couper."); return };
+        let Some(id) = self.target_clip() else { self.toasts.info(crate::i18n::t("Sélectionnez un clip à couper.", "Select a clip to trim.")); return };
         let Some((ti, ci)) = find_clip(&self.project, id) else { return };
         if self.track_locked(ti) { return; }
         let start = self.project.tracks[ti].clips[ci].start;
@@ -1087,7 +1098,7 @@ impl App {
             self.mark();
             if head { self.play = None; self.seek(start); }
         } else {
-            self.toasts.info("La tête de lecture n’est pas dans le clip.");
+            self.toasts.info(crate::i18n::t("La tête de lecture n’est pas dans le clip.", "The playhead is not inside the clip."));
         }
     }
 
@@ -1095,14 +1106,14 @@ impl App {
         let eps = 0.5 / self.fps() as f64;
         match next_edit(&self.project, self.time(), forward, eps) {
             Some(t) => { self.play = None; self.seek(t); }
-            None => self.toasts.info("Aucun autre point de montage."),
+            None => self.toasts.info(crate::i18n::t("Aucun autre point de montage.", "No other edit point.")),
         }
     }
 
     fn split_everything(&mut self) {
         let t = self.time();
         let ids = split_all(&mut self.project, t);
-        if ids.is_empty() { self.toasts.info("Aucun clip sous la tête de lecture."); } else { self.mark(); self.toasts.ok(format!("{} clip(s) scindé(s).", ids.len())); }
+        if ids.is_empty() { self.toasts.info(crate::i18n::t("Aucun clip sous la tête de lecture.", "No clip under the playhead.")); } else { self.mark(); self.toasts.ok(if crate::i18n::english() { format!("{} clip(s) split.", ids.len()) } else { format!("{} clip(s) scindé(s).", ids.len()) }); }
     }
 
     fn nudge(&mut self, frames: f64) {
@@ -1110,30 +1121,30 @@ impl App {
         let Some((ti, _)) = find_clip(&self.project, id) else { return };
         if self.track_locked(ti) { return; }
         let dt = frames / self.fps() as f64;
-        if nudge_clip(&mut self.project, id, dt) { self.mark(); } else { self.toasts.info("Le clip toucherait son voisin."); }
+        if nudge_clip(&mut self.project, id, dt) { self.mark(); } else { self.toasts.info(crate::i18n::t("Le clip toucherait son voisin.", "The clip would touch its neighbour.")); }
     }
 
     fn toggle_reverse(&mut self) {
-        let Some((ti, ci)) = self.selected.and_then(|id| find_clip(&self.project, id)) else { self.toasts.info("Sélectionnez un clip vidéo ou audio."); return };
+        let Some((ti, ci)) = self.selected.and_then(|id| find_clip(&self.project, id)) else { self.toasts.info(crate::i18n::t("Sélectionnez un clip vidéo ou audio.", "Select a video or audio clip.")); return };
         if self.track_locked(ti) { return; }
-        if is_still(&self.project, &self.project.tracks[ti].clips[ci]) { self.toasts.info("Seuls les clips vidéo et audio peuvent être inversés."); return; }
+        if is_still(&self.project, &self.project.tracks[ti].clips[ci]) { self.toasts.info(crate::i18n::t("Seuls les clips vidéo et audio peuvent être inversés.", "Only video and audio clips can be reversed.")); return; }
         let c = &mut self.project.tracks[ti].clips[ci];
         c.reverse ^= true;
         let on = c.reverse;
         self.mark();
-        self.toasts.ok(if on { "Lecture inversée." } else { "Lecture normale." });
+        self.toasts.ok(if on { crate::i18n::t("Lecture inversée.", "Reversed playback.") } else { crate::i18n::t("Lecture normale.", "Normal playback.") });
     }
 
     fn import_subtitles(&mut self, path: &Path) {
         let cues = match std::fs::read(path) {
             Ok(b) => crate::subtitles::parse(&crate::subtitles::decode(&b)),
-            Err(e) => { self.toasts.error(format!("Lecture impossible : {e}")); return; }
+            Err(e) => { self.toasts.error(if crate::i18n::english() { format!("Cannot read: {e}") } else { format!("Lecture impossible : {e}") }); return; }
         };
-        if cues.is_empty() { self.toasts.error("Aucun sous-titre lisible dans ce fichier (.srt ou .vtt attendu)."); return; }
+        if cues.is_empty() { self.toasts.error(crate::i18n::t("Aucun sous-titre lisible dans ce fichier (.srt ou .vtt attendu).", "No readable subtitles in this file (.srt or .vtt expected).")); return; }
         let (_, n) = add_subtitles(&mut self.project, &cues);
         self.selected = None;
         self.mark();
-        self.toasts.ok(format!("{n} sous-titre(s) importé(s) sur la piste « Sous-titres »."));
+        self.toasts.ok(if crate::i18n::english() { format!("{n} subtitle(s) imported on the « Subtitles » track.") } else { format!("{n} sous-titre(s) importé(s) sur la piste « Sous-titres ».") });
     }
 
     fn add_media_clip(&mut self, mid: u64, ti: usize, time: f64) {
@@ -1141,10 +1152,10 @@ impl App {
         if ti >= self.project.tracks.len() || self.track_locked(ti) { return; }
         let tk = self.project.tracks[ti].kind;
         if !timeline::compatible(tk, timeline::media_kind(&m)) {
-            self.toasts.info(if tk == TrackKind::Audio { "Ce média n’a pas de son : déposez-le sur une piste vidéo." } else { "Un fichier audio ne peut aller que sur une piste audio." });
+            self.toasts.info(if tk == TrackKind::Audio { crate::i18n::t("Ce média n’a pas de son : déposez-le sur une piste vidéo.", "This media has no sound: drop it on a video track.") } else { crate::i18n::t("Un fichier audio ne peut aller que sur une piste audio.", "An audio file can only go on an audio track.") });
             return;
         }
-        if m.kind != MediaType::Image && m.duration <= 0.0 { self.toasts.error("Durée du média inconnue."); return; }
+        if m.kind != MediaType::Image && m.duration <= 0.0 { self.toasts.error(crate::i18n::t("Durée du média inconnue.", "Unknown media duration.")); return; }
         let out = if m.kind == MediaType::Image { 5.0 } else { m.duration };
         let id = self.project.new_id();
         let mut c = Clip { id, media_id: Some(mid), out, ..Default::default() };
@@ -1167,8 +1178,8 @@ impl App {
     fn overlay_track(&self) -> Option<usize> { self.project.tracks.iter().position(|t| t.kind == TrackKind::Video && !t.locked) }
 
     fn add_generated(&mut self, ti: Option<usize>, time: f64, len: f64, f: impl FnOnce(&mut Clip)) {
-        let Some(ti) = ti.or_else(|| self.overlay_track()) else { self.toasts.info("Aucune piste vidéo libre."); return };
-        if self.project.tracks[ti].kind != TrackKind::Video { self.toasts.info("Déposez-le sur une piste vidéo."); return; }
+        let Some(ti) = ti.or_else(|| self.overlay_track()) else { self.toasts.info(crate::i18n::t("Aucune piste vidéo libre.", "No free video track.")); return };
+        if self.project.tracks[ti].kind != TrackKind::Video { self.toasts.info(crate::i18n::t("Déposez-le sur une piste vidéo.", "Drop it on a video track.")); return; }
         if self.track_locked(ti) { return; }
         let id = self.project.new_id();
         let mut c = Clip { id, out: len, ..Default::default() };
@@ -1192,14 +1203,14 @@ impl App {
     }
 
     fn apply_transition(&mut self, id: Option<u64>, kind: TransitionKind) {
-        let Some(id) = id.or(self.selected) else { self.toasts.info("Sélectionnez le clip avant la coupe."); return };
+        let Some(id) = id.or(self.selected) else { self.toasts.info(crate::i18n::t("Sélectionnez le clip avant la coupe.", "Select the clip before the cut.")); return };
         if let Some((ti, _)) = find_clip(&self.project, id) { if self.track_locked(ti) { return; } }
         match set_transition(&mut self.project, id, kind) {
-            None => self.toasts.info("Les transitions s’appliquent aux clips des pistes vidéo."),
+            None => self.toasts.info(crate::i18n::t("Les transitions s’appliquent aux clips des pistes vidéo.", "Transitions apply to clips on video tracks.")),
             Some(adj) => {
                 self.mark();
-                if adj { self.toasts.ok(format!("Transition « {} » ajoutée.", kind.label())); }
-                else { self.toasts.info("Transition ajoutée : elle jouera quand un clip suivra directement celui-ci."); }
+                if adj { self.toasts.ok(if crate::i18n::english() { format!("Transition « {} » added.", kind.label()) } else { format!("Transition « {} » ajoutée.", kind.label()) }); }
+                else { self.toasts.info(crate::i18n::t("Transition ajoutée : elle jouera quand un clip suivra directement celui-ci.", "Transition added: it will play when a clip directly follows this one.")); }
             }
         }
     }
@@ -1207,25 +1218,25 @@ impl App {
     fn apply_transition_all(&mut self, kind: TransitionKind) {
         let locked: Vec<bool> = (0..self.project.tracks.len()).map(|ti| self.project.tracks[ti].locked).collect();
         match set_transition_all(&mut self.project, kind, |ti| !locked[ti]) {
-            0 => self.toasts.info("Aucune coupe : placez deux clips bout à bout sur une piste vidéo."),
+            0 => self.toasts.info(crate::i18n::t("Aucune coupe : placez deux clips bout à bout sur une piste vidéo.", "No cut: place two clips end to end on a video track.")),
             n => {
                 self.mark();
-                self.toasts.ok(format!("Transition « {} » sur {n} coupe{}.", kind.label(), if n > 1 { "s" } else { "" }));
+                self.toasts.ok(if crate::i18n::english() { format!("Transition « {} » on {n} cut{}.", kind.label(), if n > 1 { "s" } else { "" }) } else { format!("Transition « {} » sur {n} coupe{}.", kind.label(), if n > 1 { "s" } else { "" }) });
             }
         }
     }
 
     fn apply_preset(&mut self, id: Option<u64>, preset: EffectPreset) {
-        let Some(id) = id.or(self.selected) else { self.toasts.info("Sélectionnez un clip, ou glissez l’effet dessus."); return };
+        let Some(id) = id.or(self.selected) else { self.toasts.info(crate::i18n::t("Sélectionnez un clip, ou glissez l’effet dessus.", "Select a clip, or drag the effect onto it.")); return };
         let Some((ti, ci)) = find_clip(&self.project, id) else { return };
         if self.track_locked(ti) { return; }
         let video = self.project.tracks[ti].kind == TrackKind::Video;
         let c = &mut self.project.tracks[ti].clips[ci];
-        if c.title.is_some() || c.shape.is_some() || !video { self.toasts.info("Les effets s’appliquent aux vidéos et images."); return; }
+        if c.title.is_some() || c.shape.is_some() || !video { self.toasts.info(crate::i18n::t("Les effets s’appliquent aux vidéos et images.", "Effects apply to videos and images.")); return; }
         preset.apply(&mut c.effects);
         self.selected = Some(id);
         self.mark();
-        self.toasts.ok(format!("Effet « {} » appliqué.", preset.label()));
+        self.toasts.ok(if crate::i18n::english() { format!("Effect « {} » applied.", preset.label()) } else { format!("Effet « {} » appliqué.", preset.label()) });
     }
 
     fn remove_media(&mut self, mid: u64) {
@@ -1241,6 +1252,8 @@ impl App {
 
     fn fix_selection(&mut self) {
         if self.selected.is_some_and(|id| find_clip(&self.project, id).is_none()) { self.selected = None; }
+        let p = &self.project;
+        self.x.multi.retain(|id| find_clip(p, *id).is_some());
     }
 
     /// Starts reading the files; returns the ids their media will have.
@@ -1274,19 +1287,19 @@ impl App {
         let eps = 0.5 / self.fps() as f64;
         let m = if forward { self.project.markers.iter().copied().filter(|m| *m > t + eps).fold(None, |a: Option<f64>, m| Some(a.map_or(m, |a| a.min(m)))) }
             else { self.project.markers.iter().copied().filter(|m| *m < t - eps).fold(None, |a: Option<f64>, m| Some(a.map_or(m, |a| a.max(m)))) };
-        match m { Some(m) => { self.play = None; self.seek(m); } None => self.toasts.info("Aucun autre marqueur.") }
+        match m { Some(m) => { self.play = None; self.seek(m); } None => self.toasts.info(crate::i18n::t("Aucun autre marqueur.", "No other marker.")) }
     }
 
     /* ---- in / out points (export range) ---- */
 
     fn set_in_out(&mut self, out: bool, t: f64) {
-        if self.project.duration() <= 0.0 { self.toasts.info("La timeline est vide."); return; }
+        if self.project.duration() <= 0.0 { self.toasts.info(crate::i18n::t("La timeline est vide.", "The timeline is empty.")); return; }
         set_in_out(&mut self.project, out, t);
         self.mark();
         let fps = self.fps();
         match self.project.in_out() {
-            Some((a, b)) => self.toasts.info(format!("Export de {} à {} ({}). Maj+X : tout le montage.", format_timecode(a, fps), format_timecode(b, fps), fmt_dur(b - a))),
-            None => self.toasts.info("Plage d’export vide : placez le début avant la fin."),
+            Some((a, b)) => self.toasts.info(if crate::i18n::english() { format!("Export from {} to {} ({}). Shift+X: the whole edit.", format_timecode(a, fps), format_timecode(b, fps), fmt_dur(b - a)) } else { format!("Export de {} à {} ({}). Maj+X : tout le montage.", format_timecode(a, fps), format_timecode(b, fps), fmt_dur(b - a)) }),
+            None => self.toasts.info(crate::i18n::t("Plage d’export vide : placez le début avant la fin.", "Empty export range: put the start before the end.")),
         }
     }
 
@@ -1295,7 +1308,7 @@ impl App {
         self.project.mark_in = None;
         self.project.mark_out = None;
         self.mark();
-        self.toasts.info("L’export reprend tout le montage.");
+        self.toasts.info(crate::i18n::t("L’export reprend tout le montage.", "The export covers the whole edit again."));
     }
 
     /* ---- freeze frame & still ---- */
@@ -1303,15 +1316,15 @@ impl App {
     fn freeze_frame(&mut self) {
         if self.freezing { return; }
         let t = self.time();
-        let Some(id) = self.target_clip() else { self.toasts.info("Placez la tête de lecture sur une vidéo."); return };
+        let Some(id) = self.target_clip() else { self.toasts.info(crate::i18n::t("Placez la tête de lecture sur une vidéo.", "Put the playhead on a video.")); return };
         let Some((ti, ci)) = find_clip(&self.project, id) else { return };
         if self.track_locked(ti) { return; }
         let c = &self.project.tracks[ti].clips[ci];
         let Some(m) = c.media_id.and_then(|m| self.project.media(m)).filter(|m| m.kind == MediaType::Video).cloned() else {
-            self.toasts.info("L’arrêt sur image fonctionne sur un clip vidéo.");
+            self.toasts.info(crate::i18n::t("L’arrêt sur image fonctionne sur un clip vidéo.", "Freeze frame works on a video clip."));
             return;
         };
-        if !c.contains(t) { self.toasts.info("La tête de lecture n’est pas dans le clip."); return; }
+        if !c.contains(t) { self.toasts.info(crate::i18n::t("La tête de lecture n’est pas dans le clip.", "The playhead is not inside the clip.")); return; }
         let src_t = c.source_time(t);
         let nid = self.project.new_id();
         let out = data_dir("freeze").join(format!("arret_{}_{nid}.png", stamp()));
@@ -1320,9 +1333,9 @@ impl App {
         self.workers.submit(move || {
             let r = guard(|| {
                 let f = media::frame_at(&m, src_t, m.width.max(2), m.height.max(2), "")?;
-                let img = image::RgbaImage::from_raw(f.width, f.height, f.rgba).ok_or("Image invalide.")?;
-                img.save(&out).map_err(|e| format!("Écriture impossible : {e}"))?;
-                let name = format!("Arrêt sur image {}", format_timecode(t, 30));
+                let img = image::RgbaImage::from_raw(f.width, f.height, f.rgba).ok_or(crate::i18n::t("Image invalide.", "Invalid picture."))?;
+                img.save(&out).map_err(|e| if crate::i18n::english() { format!("Cannot write: {e}") } else { format!("Écriture impossible : {e}") })?;
+                let name = if crate::i18n::english() { format!("Freeze frame {}", format_timecode(t, 30)) } else { format!("Arrêt sur image {}", format_timecode(t, 30)) };
                 Ok(Media { id: nid, name, path: out, kind: MediaType::Image, duration: 0.0, width: f.width, height: f.height, has_audio: false })
             });
             Done::Freeze(id, t, r)
@@ -1342,14 +1355,14 @@ impl App {
             let r = guard(|| {
                 let f = media::frame_at(&m, src_t, 480, 270, "")?;
                 crate::compose::dominant_border_color(f.width as usize, f.height as usize, &f.rgba)
-                    .ok_or_else(|| "aucune couleur opaque sur les bords de l’image".to_string())
+                    .ok_or_else(|| crate::i18n::t("aucune couleur opaque sur les bords de l’image", "no opaque colour on the picture's edges").to_string())
             });
             Done::KeyColor(id, m.path, r)
         });
     }
 
     fn capture_still(&mut self) {
-        if self.project.duration() <= 0.0 { self.toasts.info("La timeline est vide."); return; }
+        if self.project.duration() <= 0.0 { self.toasts.info(crate::i18n::t("La timeline est vide.", "The timeline is empty.")); return; }
         self.pause();
         self.open_dialog(DialogKind::Still);
     }
@@ -1415,7 +1428,7 @@ impl App {
                 // The opened file reuses ids: drop every cached picture and stream.
                 self.preview = Default::default();
                 self.request_media_assets();
-                self.toasts.ok(format!("Projet ouvert : {}", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
+                self.toasts.ok(if crate::i18n::english() { format!("Project opened: {}", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()) } else { format!("Projet ouvert : {}", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()) });
                 self.remember(&path);
                 self.project_path = Some(path);
                 self.schedule_autosave();
@@ -1450,7 +1463,7 @@ impl App {
     }
 
     fn start_export(&mut self) {
-        if self.project.duration() <= 0.0 { self.toasts.info("La timeline est vide."); return; }
+        if self.project.duration() <= 0.0 { self.toasts.info(crate::i18n::t("La timeline est vide.", "The timeline is empty.")); return; }
         self.pause();
         // With in and out points, the dialog offers (and starts on) that range.
         self.export_settings.range = self.project.in_out();
@@ -1471,8 +1484,8 @@ impl App {
         let out = data_dir("enregistrements").join(format!("ecran_{}.mp4", stamp()));
         let opts = self.rec_opts.clone();
         match guard(|| Recorder::start(&opts, &out)) {
-            Ok(r) => { self.rec = Some(RecUi { rec: Some(r), stopping: false }); self.rec_panel = false; self.toasts.info("Enregistrement de l’écran démarré."); }
-            Err(e) => self.toasts.error(format!("Enregistrement impossible : {e}")),
+            Ok(r) => { self.rec = Some(RecUi { rec: Some(r), stopping: false }); self.rec_panel = false; self.toasts.info(crate::i18n::t("Enregistrement de l’écran démarré.", "Screen recording started.")); }
+            Err(e) => self.toasts.error(if crate::i18n::english() { format!("Cannot record: {e}") } else { format!("Enregistrement impossible : {e}") }),
         }
     }
 
@@ -1493,13 +1506,16 @@ impl App {
                     match r {
                         Ok(mut m) => {
                             m.id = id;
+                            // Videos above 1080p get a light copy for a fluid preview.
+                            let proxy = media::wants_proxy(&m) && media::proxy_of(&m).is_none() && !self.no_state;
                             self.project.media.push(m);
+                            if proxy { self.start_proxy(id); }
                             self.request_media_assets();
                             self.mark();
                         }
                         Err(e) => {
                             let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                            self.toasts.error(format!("Import impossible ({name}) : {e}"));
+                            self.toasts.error(if crate::i18n::english() { format!("Cannot import ({name}): {e}") } else { format!("Import impossible ({name}) : {e}") });
                             self.auto_queue.retain(|q| *q != id);
                         }
                     }
@@ -1530,7 +1546,7 @@ impl App {
                             let out = if out.extension().is_none() { out.with_extension("png") } else { out };
                             let (p, t) = (self.project.clone(), self.time());
                             self.workers.spawn(move || { let r = guard(|| crate::export::render_still(&p, t, &out)); Done::Still(out, r) });
-                            self.toasts.info("Capture de l’image…");
+                            self.toasts.info(crate::i18n::t("Capture de l’image…", "Capturing the picture…"));
                         },
                     }
                 }
@@ -1538,30 +1554,30 @@ impl App {
                     let user_file = path != autosave_path();
                     if r.is_ok() && user_file { self.remember(&path); }
                     if Some(&path) == self.project_path.as_ref() || user_file {
-                        match r { Ok(()) => self.toasts.ok(format!("Enregistré : {}", path.display())), Err(e) => self.toasts.error(e) }
+                        match r { Ok(()) => self.toasts.ok(if crate::i18n::english() { format!("Saved: {}", path.display()) } else { format!("Enregistré : {}", path.display()) }), Err(e) => self.toasts.error(e) }
                     }
                 }
                 Done::Freeze(id, t, r) => {
                     self.freezing = false;
                     match r {
                         Ok(m) => match insert_freeze(&mut self.project, id, t, m, FREEZE_SECONDS) {
-                            Some(nid) => { self.selected = Some(nid); self.request_media_assets(); self.mark(); self.toasts.ok("Arrêt sur image inséré (2 s)."); }
-                            None => self.toasts.info("Le clip a changé : arrêt sur image annulé."),
+                            Some(nid) => { self.selected = Some(nid); self.request_media_assets(); self.mark(); self.toasts.ok(crate::i18n::t("Arrêt sur image inséré (2 s).", "Freeze frame inserted (2 s).")); }
+                            None => self.toasts.info(crate::i18n::t("Le clip a changé : arrêt sur image annulé.", "The clip changed: freeze frame cancelled.")),
                         },
-                        Err(e) => self.toasts.error(format!("Arrêt sur image impossible : {e}")),
+                        Err(e) => self.toasts.error(if crate::i18n::english() { format!("Cannot make a freeze frame: {e}") } else { format!("Arrêt sur image impossible : {e}") }),
                     }
                 }
                 Done::Still(path, r) => match r {
-                    Ok(()) => self.toasts.ok(format!("Image enregistrée : {}", path.display())),
-                    Err(e) => self.toasts.error(format!("Capture impossible : {e}")),
+                    Ok(()) => self.toasts.ok(if crate::i18n::english() { format!("Picture saved: {}", path.display()) } else { format!("Image enregistrée : {}", path.display()) }),
+                    Err(e) => self.toasts.error(if crate::i18n::english() { format!("Cannot capture: {e}") } else { format!("Capture impossible : {e}") }),
                 },
                 Done::Mics(m) => self.mics = Some(m),
                 Done::Update(asked, r) => match r {
                     Ok(Some(u)) => {
-                        if asked { self.toasts.ok(format!("Raccord {} est disponible : bouton « Mettre à jour » en haut.", u.version)); }
+                        if asked { self.toasts.ok(if crate::i18n::english() { format!("Raccord {} is available: « Update » button at the top.", u.version) } else { format!("Raccord {} est disponible : bouton « Mettre à jour » en haut.", u.version) }); }
                         self.update = Some(u);
                     }
-                    Ok(None) => if asked { self.toasts.ok(format!("Raccord {} est à jour.", env!("CARGO_PKG_VERSION"))); },
+                    Ok(None) => if asked { self.toasts.ok(if crate::i18n::english() { format!("Raccord {} is up to date.", env!("CARGO_PKG_VERSION")) } else { format!("Raccord {} est à jour.", env!("CARGO_PKG_VERSION")) }); },
                     Err(e) => if asked { self.toasts.error(e); },
                 },
                 Done::UpdateInstalled(r) => {
@@ -1575,13 +1591,13 @@ impl App {
                 }
                 Done::Tools(v) => {
                     if v.is_empty() && (self.tools_recheck || !self.missing_tools.is_empty()) {
-                        self.toasts.ok("ffmpeg trouvé : tout est prêt.");
+                        self.toasts.ok(crate::i18n::t("ffmpeg trouvé : tout est prêt.", "ffmpeg found: everything is ready."));
                         // What failed without ffmpeg (thumbnails, waveforms, preview pictures) is asked again.
                         self.media_failed.clear();
                         self.preview.forget_failures();
                         self.request_media_assets();
                     }
-                    else if !v.is_empty() && self.tools_recheck { self.toasts.error("ffmpeg est toujours introuvable. Après l’installation, relancez Raccord si besoin."); }
+                    else if !v.is_empty() && self.tools_recheck { self.toasts.error(crate::i18n::t("ffmpeg est toujours introuvable. Après l’installation, relancez Raccord si besoin.", "ffmpeg is still missing. After installing it, restart Raccord if needed.")); }
                     self.missing_tools = v;
                     self.tools_recheck = false;
                 }
@@ -1597,17 +1613,17 @@ impl App {
                             k.color = rgb;
                             let odd = k.screen().is_none();
                             self.mark();
-                            if odd { self.toasts.info("Couleur du fond détectée, ni verte ni bleue : vérifiez l’image."); } else { self.toasts.ok("Couleur du fond détectée."); }
+                            if odd { self.toasts.info(crate::i18n::t("Couleur du fond détectée, ni verte ni bleue : vérifiez l’image.", "Background colour detected, neither green nor blue: check the picture.")); } else { self.toasts.ok(crate::i18n::t("Couleur du fond détectée.", "Background colour detected.")); }
                         }
-                        (Some(_), Err(e)) => self.toasts.error(format!("Détection du fond impossible : {e}")),
+                        (Some(_), Err(e)) => self.toasts.error(if crate::i18n::english() { format!("Cannot detect the background: {e}") } else { format!("Détection du fond impossible : {e}") }),
                         (None, _) => {}
                     }
                 }
                 Done::Recorded(r) => {
                     self.rec = None;
                     match r {
-                        Ok(p) => { self.toasts.ok("Enregistrement ajouté aux médias."); self.import_user(vec![p]); self.library.tab = Tab::Medias; }
-                        Err(e) => self.toasts.error(format!("Enregistrement : {e}")),
+                        Ok(p) => { self.toasts.ok(crate::i18n::t("Enregistrement ajouté aux médias.", "Recording added to the media.")); self.import_user(vec![p]); self.library.tab = Tab::Medias; }
+                        Err(e) => self.toasts.error(if crate::i18n::english() { format!("Recording: {e}") } else { format!("Enregistrement : {e}") }),
                     }
                 }
             }
@@ -1638,6 +1654,7 @@ impl App {
         if k(Modifiers::COMMAND, Key::C) { self.copy(ctx); }
         if k(Modifiers::COMMAND, Key::V) { self.paste(); }
         if k(Modifiers::COMMAND, Key::D) { self.duplicate(); }
+        if k(Modifiers::COMMAND, Key::A) { self.select_all(); }
         if k(Modifiers::COMMAND, Key::R) { self.toggle_reverse(); }
         if k(Modifiers::COMMAND, Key::L) { self.detach_audio_selected(); }
         if k(Modifiers::COMMAND | Modifiers::SHIFT, Key::S) { self.open_dialog(DialogKind::SaveAs); }
@@ -1660,7 +1677,7 @@ impl App {
         if k(Modifiers::NONE, Key::Minus) { let t = self.time(); self.timeline.zoom_by(1.0 / 1.5, t); }
         if k(Modifiers::NONE, Key::N) {
             self.timeline.snap ^= true;
-            self.toasts.info(if self.timeline.snap { "Magnétisme activé." } else { "Magnétisme désactivé." });
+            self.toasts.info(if self.timeline.snap { crate::i18n::t("Magnétisme activé.", "Snapping on.") } else { crate::i18n::t("Magnétisme désactivé.", "Snapping off.") });
         }
         if k(Modifiers::NONE, Key::F1) { self.help_open ^= true; }
         if k(Modifiers::NONE, Key::G) { self.grid ^= true; }
@@ -1695,27 +1712,27 @@ impl App {
     /// Clock button: the recent projects (name, folder on the right, full path on hover). A project moved
     /// or deleted since is shown greyed out.
     fn recent_menu(&mut self, ui: &mut egui::Ui) {
-        let button = theme::icon_button(ui, icon::RECENT, "Projets récents");
+        let button = theme::icon_button(ui, icon::RECENT, crate::i18n::t("Projets récents", "Recent projects"));
         if std::mem::take(&mut self.open_recents) { egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&button)); }
         let (mut pick, mut clear) = (None, false);
         egui::Popup::menu(&button).show(|ui| {
             ui.set_min_width(280.0);
-            theme::caption(ui, "Projets récents");
+            theme::caption(ui, crate::i18n::t("Projets récents", "Recent projects"));
             if self.recents.is_empty() {
-                ui.label(egui::RichText::new("Les projets ouverts ou enregistrés apparaîtront ici.").small().color(theme::TEXT_FAINT));
+                ui.label(egui::RichText::new(crate::i18n::t("Les projets ouverts ou enregistrés apparaîtront ici.", "Projects you open or save will show up here.")).small().color(theme::TEXT_FAINT));
             }
             for p in &self.recents {
                 let name = p.file_stem().map_or_else(|| p.display().to_string(), |s| s.to_string_lossy().to_string());
                 let folder = p.parent().and_then(|d| d.file_name()).map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
                 let found = p.is_file();
-                let label = if found { name } else { format!("{name} (introuvable)") };
+                let label = if found { name } else { if crate::i18n::english() { format!("{name} (not found)") } else { format!("{name} (introuvable)") } };
                 let item = egui::Button::new(label).shortcut_text(folder).min_size(vec2(280.0, 0.0));
                 if ui.add_enabled(found, item).on_hover_text(p.display().to_string())
-                    .on_disabled_hover_text(format!("Fichier introuvable : {}", p.display())).clicked() { pick = Some(p.clone()); }
+                    .on_disabled_hover_text(if crate::i18n::english() { format!("File not found: {}", p.display()) } else { format!("Fichier introuvable : {}", p.display()) }).clicked() { pick = Some(p.clone()); }
             }
             if !self.recents.is_empty() {
                 ui.separator();
-                if ui.button("Effacer la liste").clicked() { clear = true; }
+                if ui.button(crate::i18n::t("Effacer la liste", "Clear the list")).clicked() { clear = true; }
             }
         });
         if let Some(p) = pick { self.open_project(p); }
@@ -1736,54 +1753,59 @@ impl App {
             ui.painter().line_segment([c + vec2(-6.0, 6.0), c + vec2(5.0, -7.0)], Stroke::new(2.0, theme::BG3));
             ui.add_space(6.0);
             ui.label(egui::RichText::new(APP_NAME).font(theme::semibold(16.0)).color(theme::TEXT));
-            let name = self.project_path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Sans titre".into());
+            let name = self.project_path.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| crate::i18n::t("Sans titre", "Untitled").into());
             ui.add_space(8.0);
             ui.label(egui::RichText::new(name).color(theme::TEXT_DIM));
             ui.add_space(14.0);
-            if theme::icon_button(ui, icon::NEW, "Nouveau projet").clicked() { self.new_project(); }
-            if theme::icon_button(ui, icon::OPEN, "Ouvrir un projet (Ctrl+O)").clicked() { self.open_dialog(DialogKind::Open); }
+            if theme::icon_button(ui, icon::NEW, crate::i18n::t("Nouveau projet", "New project")).clicked() { self.new_project(); }
+            if theme::icon_button(ui, icon::OPEN, crate::i18n::t("Ouvrir un projet (Ctrl+O)", "Open a project (Ctrl+O)")).clicked() { self.open_dialog(DialogKind::Open); }
             self.recent_menu(ui);
-            if theme::icon_button(ui, icon::SAVE, "Enregistrer (Ctrl+S) · Maj : enregistrer sous").clicked() {
+            if theme::icon_button(ui, icon::SAVE, crate::i18n::t("Enregistrer (Ctrl+S) · Maj : enregistrer sous", "Save (Ctrl+S) · Shift: save as")).clicked() {
                 if ui.input(|i| i.modifiers.shift) { self.open_dialog(DialogKind::SaveAs); } else { self.save(); }
             }
             ui.add_space(10.0);
             let can_undo = self.history.can_undo() || self.snapshot.is_some();
-            if theme::icon_button_ex(ui, icon::UNDO, "Annuler (Ctrl+Z)", 30.0, false, can_undo).clicked() { self.undo(); }
-            if theme::icon_button_ex(ui, icon::REDO, "Rétablir (Ctrl+Y)", 30.0, false, self.history.can_redo()).clicked() { self.redo(); }
+            if theme::icon_button_ex(ui, icon::UNDO, crate::i18n::t("Annuler (Ctrl+Z)", "Undo (Ctrl+Z)"), 30.0, false, can_undo).clicked() { self.undo(); }
+            if theme::icon_button_ex(ui, icon::REDO, crate::i18n::t("Rétablir (Ctrl+Y)", "Redo (Ctrl+Y)"), 30.0, false, self.history.can_redo()).clicked() { self.redo(); }
             ui.add_space(10.0);
             ui.spacing_mut().item_spacing.x = 6.0;
             let cur = RESOLUTIONS.iter().find(|r| r.0 == self.project.width && r.1 == self.project.height)
-                .map_or(format!("{} × {}", self.project.width, self.project.height), |r| r.2.to_string());
+                .map_or(format!("{} × {}", self.project.width, self.project.height), |r| crate::i18n::tr(r.2).to_string());
             egui::ComboBox::from_id_salt("res").selected_text(cur).width(170.0).show_ui(ui, |ui| {
                 for (w, h, n) in RESOLUTIONS {
-                    if ui.selectable_label(self.project.width == w && self.project.height == h, n).clicked() {
+                    if ui.selectable_label(self.project.width == w && self.project.height == h, crate::i18n::tr(n)).clicked() {
                         self.project.width = w;
                         self.project.height = h;
                         self.mark();
                     }
                 }
-            }).response.on_hover_text("Format du projet");
-            egui::ComboBox::from_id_salt("fps").selected_text(format!("{} i/s", self.project.fps)).width(70.0).show_ui(ui, |ui| {
+            }).response.on_hover_text(crate::i18n::t("Format du projet", "Project format"));
+            egui::ComboBox::from_id_salt("fps").selected_text(if crate::i18n::english() { format!("{} fps", self.project.fps) } else { format!("{} i/s", self.project.fps) }).width(70.0).show_ui(ui, |ui| {
                 for f in FPS {
-                    if ui.selectable_label(self.project.fps == f, format!("{f} i/s")).clicked() { self.project.fps = f; self.mark(); }
+                    if ui.selectable_label(self.project.fps == f, if crate::i18n::english() { format!("{f} fps") } else { format!("{f} i/s") }).clicked() { self.project.fps = f; self.mark(); }
                 }
-            }).response.on_hover_text("Images par seconde");
+            }).response.on_hover_text(crate::i18n::t("Images par seconde", "Frames per second"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if cfg!(windows) { window_buttons(ui); ui.add_space(6.0); }
-                if theme::button(ui, Some(icon::EXPORT), "Exporter", true, true).on_hover_text("Exporter la vidéo (Ctrl+E)").clicked() { self.start_export(); }
+                if theme::button(ui, Some(icon::EXPORT), crate::i18n::t("Exporter", "Export"), true, true).on_hover_text(crate::i18n::t("Exporter la vidéo (Ctrl+E)", "Export the video (Ctrl+E)")).clicked() { self.start_export(); }
                 if let Some(u) = self.update.clone() {
-                    let label = if self.updating { "Mise à jour…".to_string() } else { format!("Mettre à jour ({})", u.version) };
-                    let tip = if cfg!(windows) { "Télécharger et installer la nouvelle version, puis relancer Raccord" } else { "Ouvrir la page de la nouvelle version" };
+                    let label = if self.updating { crate::i18n::t("Mise à jour…", "Updating…").to_string() } else { if crate::i18n::english() { format!("Update ({})", u.version) } else { format!("Mettre à jour ({})", u.version) } };
+                    let tip = if cfg!(windows) { crate::i18n::t("Télécharger et installer la nouvelle version, puis relancer Raccord", "Download and install the new version, then restart Raccord") } else { crate::i18n::t("Ouvrir la page de la nouvelle version", "Open the new version's page") };
                     let r = theme::button(ui, Some(icon::UPDATE), &label, false, !self.updating).on_hover_text(tip);
                     ui.painter().circle_filled(r.rect.right_top() + vec2(-5.0, 5.0), 3.5, theme::SUCCESS);
                     if r.clicked() { self.start_update(); }
                 }
-                if theme::icon_button_ex(ui, icon::INFO, "Raccourcis clavier (F1)", 30.0, self.help_open, true).clicked() { self.help_open ^= true; }
+                let lang = if crate::i18n::english() { "EN" } else { "FR" };
+                if ui.add(egui::Button::new(egui::RichText::new(lang).size(12.0).strong()).min_size(vec2(30.0, 26.0)))
+                    .on_hover_text(crate::i18n::t("Langue : français · cliquer pour passer en anglais", "Language: English · click for French")).clicked() {
+                    crate::i18n::choose(!crate::i18n::english());
+                }
+                if theme::icon_button_ex(ui, icon::INFO, crate::i18n::t("Raccourcis clavier (F1)", "Keyboard shortcuts (F1)"), 30.0, self.help_open, true).clicked() { self.help_open ^= true; }
                 let ai_busy = self.ai_last.is_some_and(|t| t.elapsed() < Duration::from_secs(3));
                 let tip = match (&self.link, self.ai_enabled) {
-                    (Some(_), true) => "Lien IA (MCP) : piloter Raccord avec Claude · prêt",
-                    (Some(_), false) => "Lien IA (MCP) : coupé",
-                    (None, _) => "Lien IA (MCP) : indisponible",
+                    (Some(_), true) => crate::i18n::t("Lien IA (MCP) : piloter Raccord avec Claude · prêt", "AI link (MCP): drive Raccord with Claude · ready"),
+                    (Some(_), false) => crate::i18n::t("Lien IA (MCP) : coupé", "AI link (MCP): off"),
+                    (None, _) => crate::i18n::t("Lien IA (MCP) : indisponible", "AI link (MCP): unavailable"),
                 };
                 let lr = theme::icon_button_ex(ui, icon::LINK, tip, 30.0, self.lien_open || ai_busy, true);
                 if ai_busy {
@@ -1791,12 +1813,12 @@ impl App {
                     ui.ctx().request_repaint_after(Duration::from_millis(250));
                 }
                 if lr.clicked() { self.lien_open ^= true; }
-                if theme::icon_button_ex(ui, icon::SEARCH, "Chercher une action (Ctrl+K)", 30.0, self.palette.open, true).clicked() { self.open_palette(); }
-                if theme::button(ui, Some(icon::CAMERA), "Capturer l’image", false, true).on_hover_text("Enregistrer l’image sous la tête de lecture en PNG").clicked() { self.capture_still(); }
+                if theme::icon_button_ex(ui, icon::SEARCH, crate::i18n::t("Chercher une action (Ctrl+K)", "Search for an action (Ctrl+K)"), 30.0, self.palette.open, true).clicked() { self.open_palette(); }
+                if theme::button(ui, Some(icon::CAMERA), crate::i18n::t("Capturer l’image", "Capture the picture"), false, true).on_hover_text(crate::i18n::t("Enregistrer l’image sous la tête de lecture en PNG", "Save the picture under the playhead as PNG")).clicked() { self.capture_still(); }
                 if let Some(r) = &self.rec {
                     let el = r.rec.as_ref().map_or(0.0, |r| r.elapsed());
-                    let label = if r.stopping { "Finalisation…".to_string() } else { format!("Arrêter · {}", fmt_dur(el)) };
-                    if theme::button(ui, Some(icon::STOP), &label, false, !r.stopping).on_hover_text("Arrêter l’enregistrement de l’écran").clicked() { self.stop_recording(); }
+                    let label = if r.stopping { crate::i18n::t("Finalisation…", "Finishing…").to_string() } else { if crate::i18n::english() { format!("Stop · {}", fmt_dur(el)) } else { format!("Arrêter · {}", fmt_dur(el)) } };
+                    if theme::button(ui, Some(icon::STOP), &label, false, !r.stopping).on_hover_text(crate::i18n::t("Arrêter l’enregistrement de l’écran", "Stop the screen recording")).clicked() { self.stop_recording(); }
                     let pulse = (ui.input(|i| i.time) * 3.0).sin() as f32 * 0.5 + 0.5;
                     let (rr, _) = ui.allocate_exact_size(vec2(14.0, 14.0), egui::Sense::hover());
                     ui.painter().circle_filled(rr.center(), 4.0 + pulse * 1.5, theme::DANGER);
@@ -1831,7 +1853,7 @@ impl App {
     fn playback_controls(&mut self, ui: &mut egui::Ui) {
         {
             let playing = self.play.is_some();
-            if theme::icon_button(ui, icon::SKIP_BACK, "Début (Origine)").clicked() { self.play = None; self.seek(0.0); }
+            if theme::icon_button(ui, icon::SKIP_BACK, crate::i18n::t("Début (Origine)", "Start (Home)")).clicked() { self.play = None; self.seek(0.0); }
             // Big round play button.
             let (r, resp) = ui.allocate_exact_size(vec2(38.0, 38.0), egui::Sense::click());
             let h = ui.ctx().animate_bool_with_time(resp.id, resp.hovered(), 0.12);
@@ -1839,8 +1861,8 @@ impl App {
             if h > 0.0 { ui.painter().add(egui::Shadow { offset: [0, 2], blur: 14, spread: 0, color: theme::ACCENT.gamma_multiply(0.35 * h) }.as_shape(r.shrink(2.0), CornerRadius::same(18))); }
             ui.painter().circle_filled(r.center(), 17.0 - pr * 1.5, theme::ACCENT.lerp_to_gamma(theme::ACCENT_HI, h));
             ui.painter().text(r.center() + vec2(if playing { 0.0 } else { 1.0 }, 0.0), Align2::CENTER_CENTER, if playing { icon::PAUSE } else { icon::PLAY }, theme::icon_font(15.0), theme::ON_ACCENT);
-            if resp.on_hover_text("Lecture / pause (Espace · J K L)").clicked() { self.toggle_play(); }
-            if theme::icon_button(ui, icon::SKIP_FWD, "Fin (Fin)").clicked() { self.play = None; self.seek(self.project.duration()); }
+            if resp.on_hover_text(crate::i18n::t("Lecture / pause (Espace · J K L)", "Play / pause (Space · J K L)")).clicked() { self.toggle_play(); }
+            if theme::icon_button(ui, icon::SKIP_FWD, crate::i18n::t("Fin (Fin)", "End (End)")).clicked() { self.play = None; self.seek(self.project.duration()); }
             ui.add_space(8.0);
             ui.label(egui::RichText::new(format_timecode(self.time(), self.fps())).font(FontId::monospace(15.0)).color(theme::TEXT));
             ui.label(egui::RichText::new(format!(" / {}", format_timecode(self.project.duration(), self.fps()))).font(FontId::monospace(12.0)).color(theme::TEXT_DIM));
@@ -1858,38 +1880,41 @@ impl App {
     fn edit_tools(&mut self, ui: &mut egui::Ui) {
         {
             let sel = self.selected.is_some();
-            if theme::icon_button(ui, icon::CUT, "Scinder à la tête de lecture (S)").clicked() { self.split(); }
-            if theme::icon_button_ex(ui, icon::DELETE, "Supprimer (Suppr) · Maj+Suppr : supprimer et resserrer", 30.0, false, sel).clicked() {
+            if theme::icon_button(ui, icon::CUT, crate::i18n::t("Scinder à la tête de lecture (S)", "Split at the playhead (S)")).clicked() { self.split(); }
+            if theme::icon_button_ex(ui, icon::DELETE, crate::i18n::t("Supprimer (Suppr) · Maj+Suppr : supprimer et resserrer", "Delete (Del) · Shift+Del: delete and close the gap"), 30.0, false, sel).clicked() {
                 let ripple = ui.input(|i| i.modifiers.shift);
                 self.delete_selected(ripple);
             }
-            if theme::icon_button_ex(ui, icon::COPY, "Dupliquer (Ctrl+D)", 30.0, false, sel).clicked() { self.duplicate(); }
-            if theme::icon_button_ex(ui, icon::PHOTO, "Arrêt sur image de 2 s (F)", 30.0, self.freezing, !self.freezing).clicked() { self.freeze_frame(); }
+            if theme::icon_button_ex(ui, icon::COPY, crate::i18n::t("Dupliquer (Ctrl+D)", "Duplicate (Ctrl+D)"), 30.0, false, sel).clicked() { self.duplicate(); }
+            if theme::icon_button_ex(ui, icon::PHOTO, crate::i18n::t("Arrêt sur image de 2 s (F)", "2 s freeze frame (F)"), 30.0, self.freezing, !self.freezing).clicked() { self.freeze_frame(); }
+            let voice = self.voice_recording();
+            let tip = if voice { crate::i18n::t("Arrêter la voix off et la placer sur la timeline", "Stop the voice-over and put it on the timeline") } else { crate::i18n::t("Voix off : le micro enregistre pendant la lecture", "Voice-over: the microphone records during playback") };
+            if theme::icon_button_ex(ui, icon::MIC, tip, 30.0, voice, true).clicked() { self.toggle_voice(); }
             ui.add_space(6.0);
-            if theme::icon_button(ui, icon::FLAG, "Ajouter un marqueur (M) · Maj+M : retirer").clicked() { self.add_marker(self.time()); }
-            if theme::icon_button_ex(ui, icon::PREV_MARK, "Marqueur précédent ( , )", 30.0, false, !self.project.markers.is_empty()).clicked() { self.jump_marker(false); }
-            if theme::icon_button_ex(ui, icon::NEXT_MARK, "Marqueur suivant ( . )", 30.0, false, !self.project.markers.is_empty()).clicked() { self.jump_marker(true); }
+            if theme::icon_button(ui, icon::FLAG, crate::i18n::t("Ajouter un marqueur (M) · Maj+M : retirer", "Add a marker (M) · Shift+M: remove")).clicked() { self.add_marker(self.time()); }
+            if theme::icon_button_ex(ui, icon::PREV_MARK, crate::i18n::t("Marqueur précédent ( , )", "Previous marker ( , )"), 30.0, false, !self.project.markers.is_empty()).clicked() { self.jump_marker(false); }
+            if theme::icon_button_ex(ui, icon::NEXT_MARK, crate::i18n::t("Marqueur suivant ( . )", "Next marker ( . )"), 30.0, false, !self.project.markers.is_empty()).clicked() { self.jump_marker(true); }
         }
     }
 
     /// Preview zoom and framing grid, at the right end of their row (the zoom used to cover the picture):
     /// four zoom buttons, or a short menu when they would cover the tools on the left.
     fn preview_zoom(&mut self, ui: &mut egui::Ui) {
-        let zooms = [(PreviewZoom::Fit, "Ajuster"), (PreviewZoom::Z50, "50 %"), (PreviewZoom::Z100, "100 %"), (PreviewZoom::Z200, "200 %")];
+        let zooms = [(PreviewZoom::Fit, crate::i18n::t("Ajuster", "Fit")), (PreviewZoom::Z50, "50 %"), (PreviewZoom::Z100, "100 %"), (PreviewZoom::Z200, "200 %")];
         // Room kept for the grid button, left of the zoom.
         const GRID_W: f32 = 36.0;
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui.available_width() >= theme::segmented_width(ui, &zooms) + 12.0 + GRID_W {
                 theme::segmented(ui, "pzoom", &mut self.zoom, &zooms);
             } else if ui.available_width() >= 96.0 + GRID_W {
-                let cur = zooms.iter().find(|z| z.0 == self.zoom).map_or("Ajuster", |z| z.1);
+                let cur = zooms.iter().find(|z| z.0 == self.zoom).map_or(crate::i18n::t("Ajuster", "Fit"), |z| z.1);
                 egui::ComboBox::from_id_salt("pzoom_menu").selected_text(cur).width(80.0).show_ui(ui, |ui| {
                     for (z, l) in zooms { ui.selectable_value(&mut self.zoom, z, l); }
-                }).response.on_hover_text("Zoom de l’aperçu");
+                }).response.on_hover_text(crate::i18n::t("Zoom de l’aperçu", "Preview zoom"));
             }
             if ui.available_width() >= 32.0 {
                 ui.add_space(4.0);
-                if theme::icon_button_ex(ui, icon::GRID, "Grille de cadrage (G) : tiers, centre et zones de sécurité", 30.0, self.grid, true).clicked() { self.grid ^= true; }
+                if theme::icon_button_ex(ui, icon::GRID, crate::i18n::t("Grille de cadrage (G) : tiers, centre et zones de sécurité", "Framing grid (G): thirds, centre and safe areas"), 30.0, self.grid, true).clicked() { self.grid ^= true; }
             }
         });
     }
@@ -1962,10 +1987,10 @@ impl App {
     }
 
     fn detach_audio_selected(&mut self) {
-        let Some((ti, _)) = self.selected.and_then(|id| find_clip(&self.project, id)) else { self.toasts.info("Sélectionnez un clip vidéo avec du son."); return };
+        let Some((ti, _)) = self.selected.and_then(|id| find_clip(&self.project, id)) else { self.toasts.info(crate::i18n::t("Sélectionnez un clip vidéo avec du son.", "Select a video clip with sound.")); return };
         if self.track_locked(ti) { return; }
         match detach_audio(&mut self.project, self.selected.unwrap_or_default()) {
-            Ok(_) => { self.mark(); self.toasts.ok("Audio détaché sur une piste audio : réglez-le ou coupez-le à part."); }
+            Ok(_) => { self.mark(); self.toasts.ok(crate::i18n::t("Audio détaché sur une piste audio : réglez-le ou coupez-le à part.", "Audio detached to an audio track: adjust or cut it separately.")); }
             Err(e) => self.toasts.info(e),
         }
     }
@@ -1973,7 +1998,7 @@ impl App {
     fn remove_transition(&mut self, id: u64) {
         let Some((ti, ci)) = find_clip(&self.project, id) else { return };
         if self.track_locked(ti) { return; }
-        if self.project.tracks[ti].clips[ci].transition.take().is_some() { self.mark(); self.toasts.info("Transition retirée."); }
+        if self.project.tracks[ti].clips[ci].transition.take().is_some() { self.mark(); self.toasts.info(crate::i18n::t("Transition retirée.", "Transition removed.")); }
     }
 
     fn handle_timeline(&mut self, evs: Vec<timeline::Event>, ctx: &Context) {
@@ -1981,7 +2006,10 @@ impl App {
         for e in evs {
             match e {
                 E::Seek(t) => self.seek(t),
-                E::Select(s) => self.selected = s,
+                E::Select(s) => { self.selected = s; self.x.multi.clear(); }
+                E::ToggleSelect(id) => self.toggle_select(id),
+                E::SelectMany(ids) => self.select_many(ids),
+                E::Overlap => self.toasts.info(crate::i18n::t("Un clip chevauchait un autre clip : il est placé au premier espace libre.", "A clip overlapped another clip: it was placed in the first free space.")),
                 E::ClipCmd(id, cmd) => self.clip_cmd(id, cmd, ctx),
                 E::DropMedia { media, track, time } => self.add_media_clip(media, track, time),
                 E::ToggleMute(ti) => if let Some(t) = self.project.tracks.get_mut(ti) { t.muted ^= true; self.mark(); },
@@ -2000,7 +2028,7 @@ impl App {
                             self.fix_selection();
                             self.clipboard = self.clipboard.take().map(|(t, c)| (t.min(self.project.tracks.len().saturating_sub(1)), c));
                             self.mark();
-                            if n > 0 { self.toasts.info(format!("Piste supprimée avec {n} clip(s). Ctrl+Z pour annuler.")); }
+                            if n > 0 { self.toasts.info(if crate::i18n::english() { format!("Track deleted with {n} clip(s). Ctrl+Z to undo.") } else { format!("Piste supprimée avec {n} clip(s). Ctrl+Z pour annuler.") }); }
                         }
                         Err(e) => self.toasts.info(e),
                     }
@@ -2029,67 +2057,85 @@ impl App {
                     ui.set_width(440.0);
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(icon::EXPORT).font(theme::icon_font(18.0)).color(theme::ACCENT));
-                        ui.label(egui::RichText::new("Exporter").font(theme::semibold(18.0)));
+                        ui.label(egui::RichText::new(crate::i18n::t("Exporter", "Export")).font(theme::semibold(18.0)));
                     });
                     let shown = s.range.map_or(dur, |(a, b)| b - a);
-                    ui.label(egui::RichText::new(format!("Durée {} · projet {} × {}", fmt_dur(shown), pw, ph)).small().color(theme::TEXT_DIM));
+                    ui.label(egui::RichText::new(if crate::i18n::english() { format!("Duration {} · project {} × {}", fmt_dur(shown), pw, ph) } else { format!("Durée {} · projet {} × {}", fmt_dur(shown), pw, ph) }).small().color(theme::TEXT_DIM));
                     ui.add_space(theme::S3);
                     if let Some((a, b)) = in_out {
-                        theme::caption(ui, "Partie exportée");
-                        let range_label = format!("De {} à {}", format_timecode(a, fps), format_timecode(b, fps));
-                        theme::segmented(ui, "ex_range", &mut s.range, &[(None, "Tout le montage"), (Some((a, b)), range_label.as_str())]);
-                        ui.label(egui::RichText::new("Points de début et de fin : touches I et O, ou clic droit sur la règle.").small().color(theme::TEXT_DIM));
+                        theme::caption(ui, crate::i18n::t("Partie exportée", "Exported part"));
+                        let range_label = if crate::i18n::english() { format!("From {} to {}", format_timecode(a, fps), format_timecode(b, fps)) } else { format!("De {} à {}", format_timecode(a, fps), format_timecode(b, fps)) };
+                        theme::segmented(ui, "ex_range", &mut s.range, &[(None, crate::i18n::t("Tout le montage", "The whole edit")), (Some((a, b)), range_label.as_str())]);
+                        ui.label(egui::RichText::new(crate::i18n::t("Points de début et de fin : touches I et O, ou clic droit sur la règle.", "In and out points: keys I and O, or right click on the ruler.")).small().color(theme::TEXT_DIM));
                         ui.add_space(theme::S2);
                     }
-                    theme::caption(ui, "Préréglages");
+                    theme::caption(ui, crate::i18n::t("Préréglages", "Presets"));
                     ui.horizontal_wrapped(|ui| {
                         ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
                         for (name, desc, fmt, h, q) in EXPORT_PRESETS {
                             let on = s.format == fmt && s.quality == q && (fmt == Format::Mp3 || s.height == h);
-                            if theme::chip(ui, name, on).on_hover_text(desc).clicked() { s.format = fmt; s.height = h; s.quality = q; }
+                            if theme::chip(ui, crate::i18n::tr(name), on).on_hover_text(crate::i18n::tr(desc)).clicked() { s.format = fmt; s.height = h; s.quality = q; }
                         }
                     });
                     ui.add_space(theme::S2);
                     theme::caption(ui, "Format");
-                    theme::segmented(ui, "ex_fmt", &mut s.format, &[(Format::Mp4, "Vidéo MP4"), (Format::Gif, "GIF animé"), (Format::Mp3, "Audio MP3")]);
+                    theme::segmented(ui, "ex_fmt", &mut s.format, &[(Format::Mp4, crate::i18n::t("Vidéo MP4", "MP4 video")), (Format::Gif, crate::i18n::t("GIF animé", "Animated GIF")), (Format::Mp3, crate::i18n::t("Audio MP3", "MP3 audio"))]);
                     ui.add_space(theme::S2);
                     if s.format != Format::Mp3 {
-                        theme::caption(ui, "Résolution");
-                        theme::segmented(ui, "ex_h", &mut s.height, &[(0, "Projet"), (2160, "4K"), (1080, "1080p"), (720, "720p"), (480, "480p")]);
+                        theme::caption(ui, crate::i18n::t("Résolution", "Resolution"));
+                        theme::segmented(ui, "ex_h", &mut s.height, &[(0, crate::i18n::t("Projet", "Project")), (2160, "4K"), (1080, "1080p"), (720, "720p"), (480, "480p")]);
                         ui.add_space(theme::S2);
                     }
-                    theme::caption(ui, "Qualité");
-                    theme::segmented(ui, "ex_q", &mut s.quality, &[(Quality::Rapide, "Rapide"), (Quality::Standard, "Standard"), (Quality::Haute, "Haute")]);
+                    if s.format == Format::Mp4 && s.height == 1920 && pw >= ph {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new(crate::i18n::t("Le projet est horizontal : passez-le en vertical pour TikTok, Reels et Shorts.", "The project is horizontal: make it vertical for TikTok, Reels and Shorts.")).small().color(theme::warn()));
+                            if ui.small_button(crate::i18n::t("Passer en 1080 × 1920", "Switch to 1080 × 1920")).clicked() { ui.data_mut(|d| d.insert_temp(Id::new("want_vertical"), true)); }
+                        });
+                        ui.add_space(theme::S2);
+                    }
+                    theme::caption(ui, crate::i18n::t("Qualité", "Quality"));
+                    theme::segmented(ui, "ex_q", &mut s.quality, &[(Quality::Rapide, crate::i18n::t("Rapide", "Fast")), (Quality::Standard, "Standard"), (Quality::Haute, crate::i18n::t("Haute", "High"))]);
                     let hint = match (s.format, s.quality) {
-                        (Format::Mp3, _) => "Seulement le son du montage.",
-                        (Format::Gif, _) => "Idéal pour un extrait court, sans son.",
-                        (_, Quality::Rapide) => "Fichier plus lourd, export plus rapide.",
-                        (_, Quality::Standard) => "Bon équilibre entre taille et qualité.",
-                        (_, Quality::Haute) => "Meilleure image, export plus long.",
+                        (Format::Mp3, _) => crate::i18n::t("Seulement le son du montage.", "Only the edit's sound."),
+                        (Format::Gif, _) => crate::i18n::t("Idéal pour un extrait court, sans son.", "Best for a short clip, without sound."),
+                        (_, Quality::Rapide) => crate::i18n::t("Fichier plus lourd, export plus rapide.", "Bigger file, faster export."),
+                        (_, Quality::Standard) => crate::i18n::t("Bon équilibre entre taille et qualité.", "Good balance between size and quality."),
+                        (_, Quality::Haute) => crate::i18n::t("Meilleure image, export plus long.", "Best picture, longer export."),
                     };
                     ui.label(egui::RichText::new(hint).small().color(theme::TEXT_DIM));
+                    if s.format == Format::Mp4 {
+                        ui.add_space(theme::S2);
+                        match crate::export::gpu_encoder_known() {
+                            Some(Some(enc)) => {
+                                theme::pill_toggle(ui, &mut s.gpu, &(if crate::i18n::english() { format!("Encode with the graphics card ({})", crate::export::encoder_label(enc)) } else { format!("Encoder avec la carte graphique ({})", crate::export::encoder_label(enc)) }))
+                                    .on_hover_text(crate::i18n::t("Bien plus rapide. Si la carte refuse, l’export reprend tout seul sur le processeur.", "Much faster. If the card refuses, the export goes on by itself on the processor."));
+                            }
+                            Some(None) => { ui.label(egui::RichText::new(crate::i18n::t("Pas d’encodeur de carte graphique : l’export utilise le processeur.", "No graphics card encoder: the export uses the processor.")).small().color(theme::TEXT_DIM)); }
+                            None => { ui.label(egui::RichText::new(crate::i18n::t("Recherche de la carte graphique…", "Looking for the graphics card…")).small().color(theme::TEXT_DIM)); }
+                        }
+                    }
                     if s.format != Format::Gif {
                         ui.add_space(theme::S2);
-                        theme::pill_toggle(ui, &mut s.loudness, "Volume normalisé (−14 LUFS)")
-                            .on_hover_text("Le son du fichier est mesuré, puis monté ou baissé d’un seul coup au niveau conseillé par YouTube et les plateformes d’écoute.");
-                        ui.label(egui::RichText::new("Appliqué au fichier exporté seulement : la lecture dans Raccord ne change pas.").small().color(theme::TEXT_DIM));
+                        theme::pill_toggle(ui, &mut s.loudness, crate::i18n::t("Volume normalisé (−14 LUFS)", "Normalized loudness (−14 LUFS)"))
+                            .on_hover_text(crate::i18n::t("Le son du fichier est mesuré, puis monté ou baissé d’un seul coup au niveau conseillé par YouTube et les plateformes d’écoute.", "The file's sound is measured, then raised or lowered at once to the level YouTube and streaming platforms recommend."));
+                        ui.label(egui::RichText::new(crate::i18n::t("Appliqué au fichier exporté seulement : la lecture dans Raccord ne change pas.", "Applied to the exported file only: playback in Raccord does not change.")).small().color(theme::TEXT_DIM));
                     }
                     ui.add_space(theme::S4);
                     ui.horizontal(|ui| {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if theme::button(ui, Some(icon::FOLDER), "Choisir le fichier…", true, true).clicked() { choose_file = Some(s.format); }
-                            if theme::button(ui, None, "Annuler", false, true).clicked() { close = true; }
+                            if theme::button(ui, Some(icon::FOLDER), crate::i18n::t("Choisir le fichier…", "Choose the file…"), true, true).clicked() { choose_file = Some(s.format); }
+                            if theme::button(ui, None, crate::i18n::t("Annuler", "Cancel"), false, true).clicked() { close = true; }
                         });
                     });
                 });
             }
             ExportUi::Running { job, out, cancelled, error, started } => {
-                let state = if let Some(e) = error { ExportState::Failed(e.clone()) } else if *cancelled { ExportState::Failed("Export annulé.".into()) } else {
-                    job.as_ref().map_or(ExportState::Failed("erreur interne".into()), |j| guard(|| Ok(j.state())).unwrap_or(ExportState::Failed("erreur interne".into())))
+                let state = if let Some(e) = error { ExportState::Failed(e.clone()) } else if *cancelled { ExportState::Failed(crate::i18n::t("Export annulé.", "Export cancelled.").into()) } else {
+                    job.as_ref().map_or(ExportState::Failed(crate::i18n::t("erreur interne", "internal error").into()), |j| guard(|| Ok(j.state())).unwrap_or(ExportState::Failed(crate::i18n::t("erreur interne", "internal error").into())))
                 };
                 modal.show(ctx, |ui| {
                     ui.set_width(440.0);
-                    ui.label(egui::RichText::new(match state { ExportState::Running(_) => "Export en cours…", ExportState::Done => "Export terminé", ExportState::Failed(_) => "Export interrompu" }).font(theme::semibold(18.0)));
+                    ui.label(egui::RichText::new(match state { ExportState::Running(_) => crate::i18n::t("Export en cours…", "Exporting…"), ExportState::Done => crate::i18n::t("Export terminé", "Export finished"), ExportState::Failed(_) => crate::i18n::t("Export interrompu", "Export stopped") }).font(theme::semibold(18.0)));
                     ui.add(egui::Label::new(egui::RichText::new(out.display().to_string()).small().color(theme::TEXT_DIM)).truncate());
                     ui.add_space(theme::S3);
                     match &state {
@@ -2097,14 +2143,14 @@ impl App {
                             let shown = ui.ctx().animate_value_with_time(Id::new("ex_prog"), *p, 0.3);
                             progress_bar(ui, shown, ui.input(|i| i.time) as f32);
                             let el = started.elapsed().as_secs_f64();
-                            let eta = if *p > 0.03 { format!(" · reste environ {}", fmt_dur(el / *p as f64 * (1.0 - *p as f64))) } else { String::new() };
+                            let eta = if *p > 0.03 { if crate::i18n::english() { format!(" · about {} left", fmt_dur(el / *p as f64 * (1.0 - *p as f64))) } else { format!(" · reste environ {}", fmt_dur(el / *p as f64 * (1.0 - *p as f64))) } } else { String::new() };
                             // Before ffmpeg encodes: what is being prepared (titles can take a while).
                             let stage = job.as_ref().map(|j| j.stage()).unwrap_or_default();
                             let text = if stage.is_empty() { format!("{:.0} %{eta}", p * 100.0) } else { stage };
                             ui.label(egui::RichText::new(text).small().color(theme::TEXT_DIM));
                             ui.add_space(theme::S2);
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if theme::button(ui, Some(icon::CLOSE), "Annuler", false, true).clicked() {
+                                if theme::button(ui, Some(icon::CLOSE), crate::i18n::t("Annuler", "Cancel"), false, true).clicked() {
                                     if let Some(j) = job { let _ = guard(|| { j.cancel(); Ok(()) }); }
                                     *job = None;
                                     *cancelled = true;
@@ -2117,9 +2163,9 @@ impl App {
                             ui.add_space(theme::S2);
                             ui.horizontal(|ui| {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if theme::button(ui, Some(icon::PLAY), "Lire", true, true).clicked() { open_path(out); }
-                                    if theme::button(ui, Some(icon::FOLDER), "Ouvrir le dossier", false, true).clicked() { reveal_path(out); }
-                                    if theme::button(ui, None, "Fermer", false, true).clicked() { close = true; }
+                                    if theme::button(ui, Some(icon::PLAY), crate::i18n::t("Lire", "Play"), true, true).clicked() { open_path(out); }
+                                    if theme::button(ui, Some(icon::FOLDER), crate::i18n::t("Ouvrir le dossier", "Open the folder"), false, true).clicked() { reveal_path(out); }
+                                    if theme::button(ui, None, crate::i18n::t("Fermer", "Close"), false, true).clicked() { close = true; }
                                 });
                             });
                         }
@@ -2127,7 +2173,7 @@ impl App {
                             ui.colored_label(theme::DANGER, e);
                             ui.add_space(theme::S2);
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if theme::button(ui, None, "Fermer", false, true).clicked() { close = true; }
+                                if theme::button(ui, None, crate::i18n::t("Fermer", "Close"), false, true).clicked() { close = true; }
                             });
                         }
                     }
@@ -2146,32 +2192,32 @@ impl App {
             ui.set_width(400.0);
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(icon::RECORD).font(theme::icon_font(18.0)).color(theme::DANGER));
-                ui.label(egui::RichText::new("Enregistrer l’écran").font(theme::semibold(18.0)));
+                ui.label(egui::RichText::new(crate::i18n::t("Enregistrer l’écran", "Record the screen")).font(theme::semibold(18.0)));
             });
-            ui.label(egui::RichText::new("La vidéo est ajoutée aux médias à l’arrêt.").small().color(theme::TEXT_DIM));
+            ui.label(egui::RichText::new(crate::i18n::t("La vidéo est ajoutée aux médias à l’arrêt.", "The video is added to the media when you stop.")).small().color(theme::TEXT_DIM));
             ui.add_space(theme::S3);
-            theme::caption(ui, "Zone");
+            theme::caption(ui, crate::i18n::t("Zone", "Area"));
             let mut zone = 0;
-            theme::segmented(ui, "rec_zone", &mut zone, &[(0, "Plein écran")]);
+            theme::segmented(ui, "rec_zone", &mut zone, &[(0, crate::i18n::t("Plein écran", "Full screen"))]);
             ui.add_space(theme::S2);
             theme::caption(ui, "Microphone");
             let mics = self.mics.clone().unwrap_or_default();
-            let cur = self.rec_opts.microphone.clone().unwrap_or_else(|| "Aucun son".into());
+            let cur = self.rec_opts.microphone.clone().unwrap_or_else(|| crate::i18n::t("Aucun son", "No sound").into());
             egui::ComboBox::from_id_salt("rec_mic").selected_text(cur).width(360.0).show_ui(ui, |ui| {
-                ui.selectable_value(&mut self.rec_opts.microphone, None, "Aucun son");
+                ui.selectable_value(&mut self.rec_opts.microphone, None, crate::i18n::t("Aucun son", "No sound"));
                 for m in &mics { ui.selectable_value(&mut self.rec_opts.microphone, Some(m.clone()), m); }
             });
-            if mics.is_empty() { ui.label(egui::RichText::new("Aucun microphone détecté.").small().color(theme::TEXT_FAINT)); }
+            if mics.is_empty() { ui.label(egui::RichText::new(crate::i18n::t("Aucun microphone détecté.", "No microphone found.")).small().color(theme::TEXT_FAINT)); }
             ui.add_space(theme::S2);
             ui.horizontal(|ui| {
-                theme::pill_toggle(ui, &mut self.rec_opts.cursor, "Afficher le curseur");
+                theme::pill_toggle(ui, &mut self.rec_opts.cursor, crate::i18n::t("Afficher le curseur", "Show the cursor"));
                 ui.add_space(12.0);
-                theme::segmented(ui, "rec_fps", &mut self.rec_opts.fps, &[(30, "30 i/s"), (60, "60 i/s")]);
+                theme::segmented(ui, "rec_fps", &mut self.rec_opts.fps, &[(30, crate::i18n::t("30 i/s", "30 fps")), (60, crate::i18n::t("60 i/s", "60 fps"))]);
             });
             ui.add_space(theme::S4);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::button(ui, Some(icon::RECORD), "Démarrer", true, true).clicked() { start = true; }
-                if theme::button(ui, None, "Annuler", false, true).clicked() { close = true; }
+                if theme::button(ui, Some(icon::RECORD), crate::i18n::t("Démarrer", "Start"), true, true).clicked() { start = true; }
+                if theme::button(ui, None, crate::i18n::t("Annuler", "Cancel"), false, true).clicked() { close = true; }
             });
         });
         if close { self.rec_panel = false; }
@@ -2208,9 +2254,9 @@ impl App {
             ui.set_width(480.0);
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(icon::UPDATE).font(theme::icon_font(18.0)).color(theme::ACCENT));
-                ui.label(egui::RichText::new(format!("Nouveautés de Raccord {}", env!("CARGO_PKG_VERSION"))).font(theme::semibold(18.0)));
+                ui.label(egui::RichText::new(if crate::i18n::english() { format!("What's new in Raccord {}", env!("CARGO_PKG_VERSION")) } else { format!("Nouveautés de Raccord {}", env!("CARGO_PKG_VERSION")) }).font(theme::semibold(18.0)));
             });
-            for (title, items) in parse_notes(PATCH_NOTES) {
+            for (title, items) in parse_notes(if crate::i18n::english() { PATCH_NOTES_EN } else { PATCH_NOTES }) {
                 ui.add_space(theme::S2);
                 ui.label(egui::RichText::new(title).font(theme::semibold(14.0)).color(theme::ACCENT_HI));
                 for it in items {
@@ -2222,7 +2268,7 @@ impl App {
             }
             ui.add_space(theme::S3);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::button(ui, None, "Fermer", true, true).clicked() { close = true; }
+                if theme::button(ui, None, crate::i18n::t("Fermer", "Close"), true, true).clicked() { close = true; }
             });
         });
         if close { self.notes_open = false; }
@@ -2235,7 +2281,7 @@ impl App {
             ui.set_width(560.0);
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(icon::INFO).font(theme::icon_font(18.0)).color(theme::ACCENT));
-                ui.label(egui::RichText::new("Raccourcis clavier").font(theme::semibold(18.0)));
+                ui.label(egui::RichText::new(crate::i18n::t("Raccourcis clavier", "Keyboard shortcuts")).font(theme::semibold(18.0)));
             });
             ui.add_space(theme::S2);
             // The list scrolls in a short window, so « Fermer » always stays on screen.
@@ -2243,15 +2289,15 @@ impl App {
             egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
                 egui::Grid::new("help_grid").num_columns(2).spacing(vec2(16.0, 3.0)).striped(false).show(ui, |ui| {
                     for (k, a) in SHORTCUTS {
-                        ui.label(egui::RichText::new(*k).font(FontId::monospace(12.5)).color(theme::ACCENT_HI));
-                        ui.label(egui::RichText::new(*a).color(theme::TEXT));
+                        ui.label(egui::RichText::new(crate::i18n::tr(k)).font(FontId::monospace(12.5)).color(theme::ACCENT_HI));
+                        ui.label(egui::RichText::new(crate::i18n::tr(a)).color(theme::TEXT));
                         ui.end_row();
                     }
                 });
             });
             ui.add_space(theme::S3);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if theme::button(ui, None, "Fermer", true, true).clicked() { close = true; }
+                if theme::button(ui, None, crate::i18n::t("Fermer", "Close"), true, true).clicked() { close = true; }
             });
         });
         if close { self.help_open = false; }
@@ -2374,7 +2420,18 @@ impl App {
         let ctx = ui.ctx().clone();
         let before = self.project.clone();
         self.drain(&ctx);
+        self.poll_jobs(&ctx);
+        self.x.win = ctx.input(|i| {
+            let v = i.viewport();
+            let ppp = v.native_pixels_per_point.unwrap_or(1.0);
+            v.outer_rect.map(|r| ((r.min.x * ppp).round() as i32, (r.min.y * ppp).round() as i32, (r.width() * ppp).round() as u32 & !1, (r.height() * ppp).round() as u32 & !1))
+        });
+        if self.selected.is_none() { self.x.multi.clear(); }
+        static WARM: std::sync::Once = std::sync::Once::new();
+        WARM.call_once(|| { std::thread::spawn(|| { crate::export::gpu_encoder(); }); });
+        if ctx.data_mut(|d| d.remove_temp::<bool>(Id::new("want_vertical"))).unwrap_or(false) { self.to_vertical(); }
         self.shortcuts(&ctx);
+        self.sync_keys();
 
         // OS file drops.
         let dropped: Vec<PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_path_buf()).collect());
@@ -2416,7 +2473,7 @@ impl App {
         egui::Panel::bottom("timeline").resizable(true).default_size(310.0).frame(theme::panel_frame(theme::BG1, 6)).show(ui, |ui| {
             let fps = self.project.fps.max(1);
             let evs = self.timeline.show(ui, &mut self.project, timeline::Input {
-                thumbs: &self.thumbs, waves: &self.waves, playhead: self.playhead, selected: self.selected,
+                thumbs: &self.thumbs, waves: &self.waves, playhead: self.playhead, selected: self.selected, multi: &self.x.multi,
                 fps, drag: self.drag, follow: playing,
             });
             self.handle_timeline(evs, &ctx);
@@ -2429,10 +2486,20 @@ impl App {
             self.handle_library(acts);
         });
         egui::Panel::right("inspector").resizable(true).default_size(310.0).min_size(260.0).max_size(420.0).frame(theme::panel_frame(theme::BG1, 10)).show(ui, |ui| {
-            let mut detect = false;
             let scroll = self.shot.as_ref().and(self.inspector_scroll);
-            if crate::inspector::show(ui, &mut self.project, self.selected, &mut detect, scroll) { self.mark(); }
-            if detect { self.detect_key(); }
+            let mut ix = crate::inspector::Extra { playhead: self.playhead, ..Default::default() };
+            let shown = |p: &Project, s: Option<u64>| s.and_then(|id| find_clip(p, id)).map(|(t, i)| p.tracks[t].clips[i].clone());
+            let old = shown(&self.project, self.selected);
+            if self.x.multi.len() > 1 {
+                ui.label(egui::RichText::new(if crate::i18n::english() { format!("{} clips selected: a setting changed here applies to all of them.", self.x.multi.len()) } else { format!("{} clips sélectionnés : un réglage changé ici s’applique à tous.", self.x.multi.len()) }).small().color(theme::ACCENT));
+            }
+            if crate::inspector::show(ui, &mut self.project, self.selected, &mut ix, scroll) {
+                if let (Some(o), Some(n)) = (old, shown(&self.project, self.selected)) { self.propagate(&o, &n); }
+                self.mark();
+            }
+            if ix.detect_key { self.detect_key(); }
+            if ix.moved { self.toasts.info(crate::i18n::t("Le clip chevauchait un autre clip : il est placé au premier espace libre.", "The clip overlapped another clip: it was placed in the first free space.")); }
+            if let Some(a) = ix.action { self.inspector_action(a); }
         });
         egui::CentralPanel::default().frame(theme::panel_frame(theme::BG_DEEP, 10)).show(ui, |ui| {
             if !self.missing_tools.is_empty() { self.tools_banner(ui); ui.add_space(6.0); }
@@ -2451,7 +2518,7 @@ impl App {
                     DragPayload::Transition(k) => (icon::TRANSITIONS, k.label().to_string()),
                     DragPayload::Preset(pr) => (icon::EFFECTS, pr.label().to_string()),
                     DragPayload::Shape(k) => (icon::SHAPES, k.label().to_string()),
-                    DragPayload::Title => (icon::TEXT, library::title_presets().get(self.library.title_preset).map_or("Titre", |t| t.name).to_string()),
+                    DragPayload::Title => (icon::TEXT, library::title_presets().get(self.library.title_preset).map_or(crate::i18n::t("Titre", "Title"), |t| t.name).to_string()),
                 };
                 let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, Id::new("ghost")));
                 let g = painter.layout_no_wrap(text, FontId::proportional(13.0), Color32::WHITE);
@@ -2470,7 +2537,7 @@ impl App {
             painter.rect_filled(r, CornerRadius::ZERO, Color32::from_black_alpha(160));
             painter.rect_stroke(r.shrink(16.0), CornerRadius::same(14), Stroke::new(2.0, theme::ACCENT), egui::StrokeKind::Inside);
             painter.text(r.center() - vec2(0.0, 14.0), Align2::CENTER_CENTER, icon::IMPORT, theme::icon_font(34.0), theme::ACCENT);
-            painter.text(r.center() + vec2(0.0, 26.0), Align2::CENTER_CENTER, "Déposez les fichiers pour les importer", theme::semibold(22.0), Color32::WHITE);
+            painter.text(r.center() + vec2(0.0, 26.0), Align2::CENTER_CENTER, crate::i18n::t("Déposez les fichiers pour les importer", "Drop the files to import them"), theme::semibold(22.0), Color32::WHITE);
         }
         self.export_dialog(&ctx);
         self.recorder_panel(&ctx);
@@ -2478,7 +2545,10 @@ impl App {
         self.notes_window(&ctx);
         self.lien_window(&ctx);
         self.palette_window(&ctx);
+        self.jobs_panel(&ctx);
+        self.model_dialog(&ctx);
         self.toasts.show(&ctx, 16.0);
+        self.auto_key();
 
         // Undo snapshot: open at the first change, commit when the gesture ends.
         if self.modified {
@@ -2519,7 +2589,7 @@ fn window_buttons(ui: &mut egui::Ui) {
     let ctx = ui.ctx().clone();
     let max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
     // Segoe Fluent glyphs: close, restore / maximize, minimize.
-    let items = [("\u{E8BB}", "Fermer", true), (if max { "\u{E923}" } else { "\u{E922}" }, if max { "Restaurer" } else { "Agrandir" }, false), ("\u{E921}", "Réduire", false)];
+    let items = [("\u{E8BB}", crate::i18n::t("Fermer", "Close"), true), (if max { "\u{E923}" } else { "\u{E922}" }, if max { crate::i18n::t("Restaurer", "Restore") } else { crate::i18n::t("Agrandir", "Maximize") }, false), ("\u{E921}", crate::i18n::t("Réduire", "Minimize"), false)];
     for (i, (g, tip, danger)) in items.into_iter().enumerate() {
         let (r, resp) = ui.allocate_exact_size(vec2(38.0, 30.0), egui::Sense::click());
         let h = ctx.animate_bool_with_time(resp.id, resp.hovered(), 0.1);
@@ -2555,6 +2625,7 @@ fn round_corners(cc: &eframe::CreationContext) -> bool {
 }
 
 pub fn run() -> eframe::Result {
+    crate::i18n::load();
     let args: Vec<String> = std::env::args().collect();
     let shot = parse_shot_args(&args);
     let size = shot.as_ref().and_then(|s| s.size).map_or(WINDOW_SIZE, |[w, h]| [w.max(MIN_WINDOW[0]), h.max(MIN_WINDOW[1])]);
@@ -2685,6 +2756,7 @@ mod tests {
         let n = parse_notes("## Ajouts\n\n- a\n- b\n## Corrections\n## Vide\ntexte\n");
         assert_eq!(n, vec![("Ajouts".to_string(), vec!["a".to_string(), "b".to_string()])]);
         assert!(!parse_notes(PATCH_NOTES).is_empty());
+        assert_eq!(parse_notes(PATCH_NOTES).iter().map(|n| n.1.len()).sum::<usize>(), parse_notes(PATCH_NOTES_EN).iter().map(|n| n.1.len()).sum::<usize>());
     }
 
     #[test]

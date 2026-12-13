@@ -596,8 +596,8 @@ pub fn empty_state(painter: &egui::Painter, rect: Rect, pulse: f32) -> Rect {
     let ay = ic.center().y - 6.0 + pulse * 4.0;
     painter.add(egui::Shape::convex_polygon(vec![pos2(ic.center().x - 9.0, ay), pos2(ic.center().x + 9.0, ay), pos2(ic.center().x, ay + 10.0)], ACCENT, Stroke::NONE));
     painter.line_segment([pos2(ic.center().x, ay - 10.0), pos2(ic.center().x, ay)], Stroke::new(3.0, ACCENT));
-    painter.text(box_r.center() + vec2(0.0, 30.0), Align2::CENTER_CENTER, "Glissez vos médias ici", semibold(17.0), TEXT);
-    painter.text(box_r.center() + vec2(0.0, 52.0), Align2::CENTER_CENTER, "ou importez-les depuis la bibliothèque", FontId::proportional(12.5), TEXT_DIM);
+    painter.text(box_r.center() + vec2(0.0, 30.0), Align2::CENTER_CENTER, crate::i18n::t("Glissez vos médias ici", "Drop your media here"), semibold(17.0), TEXT);
+    painter.text(box_r.center() + vec2(0.0, 52.0), Align2::CENTER_CENTER, crate::i18n::t("ou importez-les depuis la bibliothèque", "or import them from the library"), FontId::proportional(12.5), TEXT_DIM);
     box_r
 }
 

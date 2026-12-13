@@ -144,7 +144,7 @@ pub enum TransitionGroup { Fondus, Volets, Mouvements, Formes, Styles }
 impl TransitionGroup {
     pub const ALL: [TransitionGroup; 5] = [Self::Fondus, Self::Volets, Self::Mouvements, Self::Formes, Self::Styles];
     pub fn label(self) -> &'static str {
-        match self { Self::Fondus => "Fondus", Self::Volets => "Volets", Self::Mouvements => "Mouvements", Self::Formes => "Formes", Self::Styles => "Stylisées" }
+        match self { Self::Fondus => crate::i18n::t("Fondus", "Fades"), Self::Volets => crate::i18n::t("Volets", "Wipes"), Self::Mouvements => crate::i18n::t("Mouvements", "Moves"), Self::Formes => crate::i18n::t("Formes", "Shapes"), Self::Styles => crate::i18n::t("Stylisées", "Stylized") }
     }
 }
 
@@ -178,21 +178,21 @@ impl TransitionKind {
     }
     pub fn label(self) -> &'static str {
         match self {
-            Self::Fade => "Fondu enchaîné", Self::FadeBlack => "Fondu au noir", Self::FadeWhite => "Fondu au blanc",
-            Self::FadeGrays => "Fondu par le gris", Self::FadeFast => "Fondu rapide", Self::FadeSlow => "Fondu lent", Self::Dissolve => "Dissolution",
-            Self::WipeLeft => "Volet à gauche", Self::WipeRight => "Volet à droite", Self::WipeUp => "Volet en haut", Self::WipeDown => "Volet en bas",
-            Self::SmoothLeft => "Volet doux à gauche", Self::SmoothRight => "Volet doux à droite", Self::SmoothUp => "Volet doux en haut", Self::SmoothDown => "Volet doux en bas",
-            Self::WipeTL => "Coin haut gauche", Self::WipeTR => "Coin haut droit", Self::WipeBL => "Coin bas gauche", Self::WipeBR => "Coin bas droit",
-            Self::DiagTL => "Diagonale ↖", Self::DiagTR => "Diagonale ↗", Self::DiagBL => "Diagonale ↙", Self::DiagBR => "Diagonale ↘", Self::Radial => "Horloge",
-            Self::SlideLeft => "Glisser à gauche", Self::SlideRight => "Glisser à droite", Self::SlideUp => "Glisser en haut", Self::SlideDown => "Glisser en bas",
-            Self::CoverLeft => "Recouvrir à gauche", Self::CoverRight => "Recouvrir à droite", Self::CoverUp => "Recouvrir en haut", Self::CoverDown => "Recouvrir en bas",
-            Self::RevealLeft => "Dévoiler à gauche", Self::RevealRight => "Dévoiler à droite", Self::RevealUp => "Dévoiler en haut", Self::RevealDown => "Dévoiler en bas",
-            Self::ZoomIn => "Zoom avant", Self::SqueezeH => "Écraser en ligne", Self::SqueezeV => "Écraser en colonne",
-            Self::CircleOpen => "Iris ouvrant", Self::CircleClose => "Iris fermant",
-            Self::VertOpen => "Ouverture verticale", Self::VertClose => "Fermeture verticale", Self::HorzOpen => "Ouverture horizontale", Self::HorzClose => "Fermeture horizontale",
-            Self::Pixelize => "Pixelisation", Self::HBlur => "Flou horizontal",
-            Self::HLSlice => "Lamelles à gauche", Self::HRSlice => "Lamelles à droite", Self::VUSlice => "Lamelles en haut", Self::VDSlice => "Lamelles en bas",
-            Self::HLWind => "Vent à gauche", Self::HRWind => "Vent à droite", Self::VUWind => "Vent en haut", Self::VDWind => "Vent en bas",
+            Self::Fade => crate::i18n::t("Fondu enchaîné", "Cross fade"), Self::FadeBlack => crate::i18n::t("Fondu au noir", "Fade to black"), Self::FadeWhite => crate::i18n::t("Fondu au blanc", "Fade to white"),
+            Self::FadeGrays => crate::i18n::t("Fondu par le gris", "Fade through grey"), Self::FadeFast => crate::i18n::t("Fondu rapide", "Quick fade"), Self::FadeSlow => crate::i18n::t("Fondu lent", "Slow fade"), Self::Dissolve => crate::i18n::t("Dissolution", "Dissolve"),
+            Self::WipeLeft => crate::i18n::t("Volet à gauche", "Wipe left"), Self::WipeRight => crate::i18n::t("Volet à droite", "Wipe right"), Self::WipeUp => crate::i18n::t("Volet en haut", "Wipe up"), Self::WipeDown => crate::i18n::t("Volet en bas", "Wipe down"),
+            Self::SmoothLeft => crate::i18n::t("Volet doux à gauche", "Soft wipe left"), Self::SmoothRight => crate::i18n::t("Volet doux à droite", "Soft wipe right"), Self::SmoothUp => crate::i18n::t("Volet doux en haut", "Soft wipe up"), Self::SmoothDown => crate::i18n::t("Volet doux en bas", "Soft wipe down"),
+            Self::WipeTL => crate::i18n::t("Coin haut gauche", "Top left corner"), Self::WipeTR => crate::i18n::t("Coin haut droit", "Top right corner"), Self::WipeBL => crate::i18n::t("Coin bas gauche", "Bottom left corner"), Self::WipeBR => crate::i18n::t("Coin bas droit", "Bottom right corner"),
+            Self::DiagTL => crate::i18n::t("Diagonale ↖", "Diagonal ↖"), Self::DiagTR => crate::i18n::t("Diagonale ↗", "Diagonal ↗"), Self::DiagBL => crate::i18n::t("Diagonale ↙", "Diagonal ↙"), Self::DiagBR => crate::i18n::t("Diagonale ↘", "Diagonal ↘"), Self::Radial => crate::i18n::t("Horloge", "Clock"),
+            Self::SlideLeft => crate::i18n::t("Glisser à gauche", "Slide left"), Self::SlideRight => crate::i18n::t("Glisser à droite", "Slide right"), Self::SlideUp => crate::i18n::t("Glisser en haut", "Slide up"), Self::SlideDown => crate::i18n::t("Glisser en bas", "Slide down"),
+            Self::CoverLeft => crate::i18n::t("Recouvrir à gauche", "Cover left"), Self::CoverRight => crate::i18n::t("Recouvrir à droite", "Cover right"), Self::CoverUp => crate::i18n::t("Recouvrir en haut", "Cover up"), Self::CoverDown => crate::i18n::t("Recouvrir en bas", "Cover down"),
+            Self::RevealLeft => crate::i18n::t("Dévoiler à gauche", "Reveal left"), Self::RevealRight => crate::i18n::t("Dévoiler à droite", "Reveal right"), Self::RevealUp => crate::i18n::t("Dévoiler en haut", "Reveal up"), Self::RevealDown => crate::i18n::t("Dévoiler en bas", "Reveal down"),
+            Self::ZoomIn => crate::i18n::t("Zoom avant", "Zoom in"), Self::SqueezeH => crate::i18n::t("Écraser en ligne", "Squeeze horizontally"), Self::SqueezeV => crate::i18n::t("Écraser en colonne", "Squeeze vertically"),
+            Self::CircleOpen => crate::i18n::t("Iris ouvrant", "Iris open"), Self::CircleClose => crate::i18n::t("Iris fermant", "Iris close"),
+            Self::VertOpen => crate::i18n::t("Ouverture verticale", "Vertical open"), Self::VertClose => crate::i18n::t("Fermeture verticale", "Vertical close"), Self::HorzOpen => crate::i18n::t("Ouverture horizontale", "Horizontal open"), Self::HorzClose => crate::i18n::t("Fermeture horizontale", "Horizontal close"),
+            Self::Pixelize => crate::i18n::t("Pixelisation", "Pixelate"), Self::HBlur => crate::i18n::t("Flou horizontal", "Horizontal blur"),
+            Self::HLSlice => crate::i18n::t("Lamelles à gauche", "Slats left"), Self::HRSlice => crate::i18n::t("Lamelles à droite", "Slats right"), Self::VUSlice => crate::i18n::t("Lamelles en haut", "Slats up"), Self::VDSlice => crate::i18n::t("Lamelles en bas", "Slats down"),
+            Self::HLWind => crate::i18n::t("Vent à gauche", "Wind left"), Self::HRWind => crate::i18n::t("Vent à droite", "Wind right"), Self::VUWind => crate::i18n::t("Vent en haut", "Wind up"), Self::VDWind => crate::i18n::t("Vent en bas", "Wind down"),
         }
     }
     /// ffmpeg `xfade` transition name. The preview computes the same formulas (compose::xfade).
@@ -313,9 +313,9 @@ impl EffectPreset {
     pub const ALL: [EffectPreset; 13] = [Self::NoirBlanc, Self::Sepia, Self::Vif, Self::Delave, Self::Chaud, Self::Froid, Self::Cinema, Self::Nuit, Self::Nettete,
         Self::Vignette, Self::Flou, Self::Miroir, Self::Aucun];
     pub fn label(self) -> &'static str {
-        match self { Self::NoirBlanc => "Noir et blanc", Self::Sepia => "Sépia", Self::Vif => "Couleurs vives", Self::Delave => "Délavé", Self::Chaud => "Ton chaud",
-            Self::Froid => "Ton froid", Self::Cinema => "Cinéma", Self::Nuit => "Nuit américaine", Self::Nettete => "Netteté",
-            Self::Vignette => "Vignettage", Self::Flou => "Flou", Self::Miroir => "Miroir", Self::Aucun => "Réinitialiser" }
+        match self { Self::NoirBlanc => crate::i18n::t("Noir et blanc", "Black and white"), Self::Sepia => crate::i18n::t("Sépia", "Sepia"), Self::Vif => crate::i18n::t("Couleurs vives", "Vivid colours"), Self::Delave => crate::i18n::t("Délavé", "Faded"), Self::Chaud => crate::i18n::t("Ton chaud", "Warm tone"),
+            Self::Froid => crate::i18n::t("Ton froid", "Cool tone"), Self::Cinema => crate::i18n::t("Cinéma", "Cinema"), Self::Nuit => crate::i18n::t("Nuit américaine", "Day for night"), Self::Nettete => crate::i18n::t("Netteté", "Sharpness"),
+            Self::Vignette => crate::i18n::t("Vignettage", "Vignette"), Self::Flou => crate::i18n::t("Flou", "Blur"), Self::Miroir => crate::i18n::t("Miroir", "Mirror"), Self::Aucun => crate::i18n::t("Réinitialiser", "Reset") }
     }
     pub fn apply(self, e: &mut Effects) {
         match self {
@@ -337,6 +337,167 @@ impl EffectPreset {
     }
 }
 
+/// Keyframe: the animated values of a clip at one moment. Between two keyframes every value goes from
+/// the first to the second with the first one's ease; before the first and after the last it holds.
+#[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
+pub struct Key {
+    /// Seconds from the clip start (timeline time).
+    pub t: f64,
+    pub scale: f32,
+    pub x: f32,
+    pub y: f32,
+    pub rotation: f32,
+    pub opacity: f32,
+    pub volume: f32,
+    #[serde(default = "linear")]
+    pub ease: Ease,
+}
+fn linear() -> Ease { Ease::Linear }
+
+/// Every value a keyframe animates, at one moment.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Pose { pub scale: f32, pub x: f32, pub y: f32, pub rotation: f32, pub opacity: f32, pub volume: f32 }
+impl Pose {
+    /// Equal up to what the inspector widgets round to (0.01 scale, 0.1 px and degree, 1 % opacity, 5 % volume).
+    pub fn near(&self, o: &Pose) -> bool {
+        (self.scale - o.scale).abs() <= 0.0051 && (self.x - o.x).abs() <= 0.051 && (self.y - o.y).abs() <= 0.051
+            && (self.rotation - o.rotation).abs() <= 0.051 && (self.opacity - o.opacity).abs() <= 0.0051 && (self.volume - o.volume).abs() <= 0.0251
+    }
+    pub fn lerp(a: Pose, b: Pose, u: f32) -> Pose {
+        let m = |p: f32, q: f32| p + (q - p) * u;
+        Pose { scale: m(a.scale, b.scale), x: m(a.x, b.x), y: m(a.y, b.y), rotation: m(a.rotation, b.rotation), opacity: m(a.opacity, b.opacity), volume: m(a.volume, b.volume) }
+    }
+}
+impl Key {
+    pub fn pose(&self) -> Pose { Pose { scale: self.scale, x: self.x, y: self.y, rotation: self.rotation, opacity: self.opacity, volume: self.volume } }
+    pub fn at(t: f64, p: Pose, ease: Ease) -> Key { Key { t, scale: p.scale, x: p.x, y: p.y, rotation: p.rotation, opacity: p.opacity, volume: p.volume, ease } }
+}
+
+/// How a layer mixes with the picture of the tracks below.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum BlendMode { #[default] Normal, Multiply, Screen, Overlay, Add, Darken, Lighten, Difference }
+impl BlendMode {
+    pub const ALL: [BlendMode; 8] = [Self::Normal, Self::Multiply, Self::Screen, Self::Overlay, Self::Add, Self::Darken, Self::Lighten, Self::Difference];
+    pub fn label(self) -> &'static str {
+        match self { Self::Normal => "Normal", Self::Multiply => crate::i18n::t("Produit", "Multiply"), Self::Screen => crate::i18n::t("Superposition claire", "Screen"), Self::Overlay => crate::i18n::t("Incrustation", "Picture-in-picture"),
+            Self::Add => crate::i18n::t("Addition", "Add"), Self::Darken => crate::i18n::t("Assombrir", "Darken"), Self::Lighten => crate::i18n::t("Éclaircir", "Lighten"), Self::Difference => crate::i18n::t("Différence", "Difference") }
+    }
+    /// ffmpeg `blend` mode.
+    pub fn ffmpeg(self) -> &'static str {
+        match self { Self::Normal => "normal", Self::Multiply => "multiply", Self::Screen => "screen", Self::Overlay => "overlay",
+            Self::Add => "addition", Self::Darken => "darken", Self::Lighten => "lighten", Self::Difference => "difference" }
+    }
+    /// One 8-bit channel, `a` below and `b` on top (same formulas as ffmpeg's blend filter).
+    pub fn mix(self, a: u8, b: u8) -> u8 {
+        let (a, b) = (a as i32, b as i32);
+        let v = match self {
+            Self::Normal => b,
+            Self::Multiply => a * b / 255,
+            Self::Screen => 255 - (255 - a) * (255 - b) / 255,
+            Self::Overlay => if a < 128 { 2 * a * b / 255 } else { 255 - 2 * (255 - a) * (255 - b) / 255 },
+            Self::Add => a + b,
+            Self::Darken => a.min(b),
+            Self::Lighten => a.max(b),
+            Self::Difference => (a - b).abs(),
+        };
+        v.clamp(0, 255) as u8
+    }
+}
+
+/// Shape of a mask.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum MaskKind { #[default] Ellipse, Rectangle }
+/// What a mask does to the clip's picture.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum MaskMode {
+    /// Only the inside of the mask stays (the rest turns transparent).
+    #[default] Keep,
+    /// The inside is blurred (a face, a number plate).
+    Blur,
+    /// The inside is made of big squares.
+    Pixelate,
+}
+impl MaskMode {
+    pub const ALL: [MaskMode; 3] = [Self::Keep, Self::Blur, Self::Pixelate];
+    pub fn label(self) -> &'static str { match self { Self::Keep => crate::i18n::t("Garder la zone", "Keep the area"), Self::Blur => crate::i18n::t("Flouter la zone", "Blur the area"), Self::Pixelate => crate::i18n::t("Pixeliser la zone", "Pixelate the area") } }
+}
+
+/// Zone of a clip's picture. Positions and sizes are fractions of the picture (0..1).
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Mask {
+    pub kind: MaskKind,
+    pub mode: MaskMode,
+    pub cx: f32,
+    pub cy: f32,
+    pub w: f32,
+    pub h: f32,
+    /// Soft edge, fraction of the half size (0 = hard edge, 1 = soft from the centre).
+    pub feather: f32,
+    pub invert: bool,
+    /// Blur: radius, fraction of the picture width. Pixelate: square size, same unit.
+    pub amount: f32,
+    /// Object tracking: centre (cx, cy) along the clip, [time from clip start, cx, cy], sorted.
+    #[serde(default)]
+    pub track: Vec<[f32; 3]>,
+}
+impl Default for Mask {
+    fn default() -> Self { Mask { kind: MaskKind::Ellipse, mode: MaskMode::Keep, cx: 0.5, cy: 0.5, w: 0.4, h: 0.5, feather: 0.2, invert: false, amount: 0.02, track: vec![] } }
+}
+impl Mask {
+    /// Centre at `tau` seconds from the clip start (follows the tracked path when there is one).
+    pub fn centre(&self, tau: f64) -> (f32, f32) {
+        let tr = &self.track;
+        if tr.is_empty() { return (self.cx, self.cy); }
+        let t = tau as f32;
+        if t <= tr[0][0] { return (tr[0][1], tr[0][2]); }
+        let i = tr.partition_point(|p| p[0] <= t);
+        if i >= tr.len() { let l = tr[tr.len() - 1]; return (l[1], l[2]); }
+        let (a, b) = (tr[i - 1], tr[i]);
+        let u = ((t - a[0]) / (b[0] - a[0]).max(1e-6)).clamp(0.0, 1.0);
+        (a[1] + (b[1] - a[1]) * u, a[2] + (b[2] - a[2]) * u)
+    }
+    /// Coverage 0..1 of the point (u, v) of the picture (fractions) at `tau`, for a centre (cx, cy).
+    pub fn cover(&self, u: f32, v: f32, cx: f32, cy: f32) -> f32 {
+        let (hw, hh) = ((self.w * 0.5).max(1e-4), (self.h * 0.5).max(1e-4));
+        let (dx, dy) = ((u - cx).abs() / hw, (v - cy).abs() / hh);
+        let d = match self.kind { MaskKind::Ellipse => (dx * dx + dy * dy).sqrt(), MaskKind::Rectangle => dx.max(dy) };
+        let f = self.feather.clamp(0.0, 1.0);
+        let a = if f <= 1e-4 { if d <= 1.0 { 1.0 } else { 0.0 } } else { ((1.0 - d) / f).clamp(0.0, 1.0) };
+        if self.invert { 1.0 - a } else { a }
+    }
+}
+
+/// Colour curves: points (input, output) in 0..1 for the light (all channels) and each channel.
+#[derive(Clone, Debug, PartialEq, Default, Serialize, Deserialize)]
+pub struct Curves {
+    #[serde(default)] pub master: Vec<[f32; 2]>,
+    #[serde(default)] pub r: Vec<[f32; 2]>,
+    #[serde(default)] pub g: Vec<[f32; 2]>,
+    #[serde(default)] pub b: Vec<[f32; 2]>,
+}
+impl Curves {
+    /// True when every curve is the straight line (or empty).
+    pub fn neutral(&self) -> bool {
+        let id = |c: &Vec<[f32; 2]>| c.iter().all(|p| (p[0] - p[1]).abs() < 1e-3);
+        id(&self.master) && id(&self.r) && id(&self.g) && id(&self.b)
+    }
+    /// ffmpeg `curves` arguments (no commas: the chain is split on them), "" when neutral.
+    pub fn ffmpeg(&self) -> String {
+        let pts = |c: &Vec<[f32; 2]>| {
+            let mut v: Vec<[f32; 2]> = c.iter().map(|p| [p[0].clamp(0.0, 1.0), p[1].clamp(0.0, 1.0)]).collect();
+            v.sort_by(|a, b| a[0].total_cmp(&b[0]));
+            v.dedup_by(|a, b| (a[0] - b[0]).abs() < 1e-3);
+            v.iter().map(|p| format!("{:.3}/{:.3}", p[0], p[1])).collect::<Vec<_>>().join(" ")
+        };
+        if self.neutral() { return String::new(); }
+        let mut parts = vec![];
+        for (name, c) in [("master", &self.master), ("red", &self.r), ("green", &self.g), ("blue", &self.b)] {
+            if c.len() >= 2 && c.iter().any(|p| (p[0] - p[1]).abs() >= 1e-3) { parts.push(format!("{name}='{}'", pts(c))); }
+        }
+        if parts.is_empty() { String::new() } else { format!("curves={}", parts.join(":")) }
+    }
+}
+
 /// Zoom / pan over the clip: goes from (scale, x, y) of the clip to these values.
 #[derive(Clone, Copy, PartialEq, Debug, Serialize, Deserialize)]
 pub struct Motion { pub end_scale: f32, pub end_x: f32, pub end_y: f32, pub ease: Ease }
@@ -345,7 +506,7 @@ pub struct Motion { pub end_scale: f32, pub end_x: f32, pub end_y: f32, pub ease
 pub enum ShapeKind { Rectangle, Ellipse, Arrow, Highlight }
 impl ShapeKind {
     pub const ALL: [ShapeKind; 4] = [Self::Rectangle, Self::Ellipse, Self::Arrow, Self::Highlight];
-    pub fn label(self) -> &'static str { match self { Self::Rectangle => "Rectangle", Self::Ellipse => "Ellipse", Self::Arrow => "Flèche", Self::Highlight => "Surbrillance" } }
+    pub fn label(self) -> &'static str { match self { Self::Rectangle => "Rectangle", Self::Ellipse => "Ellipse", Self::Arrow => crate::i18n::t("Flèche", "Arrow"), Self::Highlight => crate::i18n::t("Surbrillance", "Highlight") } }
 }
 
 /// Annotation clip (media_id None, title None). Drawn centered on a transparent frame, then scale/x/y/rotation/opacity apply.
@@ -418,34 +579,140 @@ pub struct Clip {
     /// High frequencies, dB (-12..12, ffmpeg `treble`).
     #[serde(default)]
     pub treble: f32,
+    /// Keyframes (sorted by time). When there are any, they give scale, position, rotation, opacity and
+    /// volume (the plain fields then show the values at the playhead) and `motion` is ignored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keys: Vec<Key>,
+    /// Speed ramp: the speed goes from `speed` at the start to this value at the end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub speed_end: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mask: Option<Mask>,
+    #[serde(default)]
+    pub blend: BlendMode,
+    /// 3D colour table (.cube file).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lut: Option<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curves: Option<Curves>,
 }
 
 impl Default for Clip {
     fn default() -> Self {
         Clip { id: 0, media_id: None, start: 0.0, input: 0.0, out: 1.0, volume: 1.0, fade_in: 0.0, fade_out: 0.0, speed: 1.0, scale: 1.0, x: 0.0, y: 0.0, opacity: 1.0,
             title: None, shape: None, effects: Effects::default(), rotation: 0.0, motion: None, transition: None, denoise: false, reverse: false, normalize: false,
-            bass: 0.0, treble: 0.0 }
+            bass: 0.0, treble: 0.0, keys: vec![], speed_end: None, mask: None, blend: BlendMode::Normal, lut: None, curves: None }
     }
 }
 
 impl Clip {
     /// Animated (scale, x, y) at timeline time `t`.
     pub fn pose(&self, t: f64) -> (f32, f32, f32) {
+        let p = self.pose_at(t);
+        (p.scale, p.x, p.y)
+    }
+    /// Values of the plain fields (no animation).
+    pub fn base_pose(&self) -> Pose {
+        Pose { scale: self.scale, x: self.x, y: self.y, rotation: self.rotation, opacity: self.opacity, volume: self.volume }
+    }
+    /// Every animated value at timeline time `t`: keyframes, else the motion, else the plain fields.
+    pub fn pose_at(&self, t: f64) -> Pose {
+        let base = self.base_pose();
+        if !self.keys.is_empty() {
+            let tau = t - self.start;
+            let k = &self.keys;
+            if tau <= k[0].t { return k[0].pose(); }
+            let i = k.partition_point(|q| q.t <= tau);
+            if i >= k.len() { return k[k.len() - 1].pose(); }
+            let (a, b) = (&k[i - 1], &k[i]);
+            let u = a.ease.apply((tau - a.t) / (b.t - a.t).max(1e-9)) as f32;
+            return Pose::lerp(a.pose(), b.pose(), u);
+        }
         match self.motion {
-            None => (self.scale, self.x, self.y),
+            None => base,
             Some(m) => {
                 let u = m.ease.apply(((t - self.start) / self.duration().max(1e-6)).clamp(0.0, 1.0)) as f32;
-                (self.scale + (m.end_scale - self.scale) * u, self.x + (m.end_x - self.x) * u, self.y + (m.end_y - self.y) * u)
+                Pose { scale: self.scale + (m.end_scale - self.scale) * u, x: self.x + (m.end_x - self.x) * u, y: self.y + (m.end_y - self.y) * u, ..base }
             }
         }
     }
+    /// Index of the keyframe within `eps` seconds of clip time `tau` (seconds from the clip start).
+    pub fn key_near(&self, tau: f64, eps: f64) -> Option<usize> {
+        self.keys.iter().position(|k| (k.t - tau).abs() <= eps)
+    }
+    /// Sets (or adds) the keyframe at clip time `tau` to `p`; keeps the list sorted.
+    pub fn set_key(&mut self, tau: f64, p: Pose, eps: f64) {
+        let tau = tau.clamp(0.0, self.duration());
+        match self.key_near(tau, eps) {
+            Some(i) => { let e = self.keys[i].ease; self.keys[i] = Key { t: self.keys[i].t, ..Key::at(0.0, p, e) }; }
+            None => {
+                self.keys.push(Key::at(tau, p, Ease::Linear));
+                self.keys.sort_by(|a, b| a.t.total_cmp(&b.t));
+            }
+        }
+    }
+    /// Shows the animated values at clip time `tau` in the plain fields (the inspector edits those).
+    pub fn show_pose(&mut self, tau: f64) {
+        if self.keys.is_empty() { return; }
+        let p = self.pose_at(self.start + tau.clamp(0.0, self.duration()));
+        (self.scale, self.x, self.y, self.rotation, self.opacity, self.volume) = (p.scale, p.x, p.y, p.rotation, p.opacity, p.volume);
+    }
+    /// True when an animated value changes along the clip.
+    pub fn animates(&self, f: impl Fn(&Pose) -> f32) -> bool {
+        if self.keys.len() < 2 { return false; }
+        let v0 = f(&self.keys[0].pose());
+        self.keys.iter().any(|k| (f(&k.pose()) - v0).abs() > 1e-6)
+    }
+    /// Largest value reached by `f` over the clip.
+    pub fn pose_max(&self, f: impl Fn(&Pose) -> f32) -> f32 {
+        if self.keys.is_empty() {
+            let p = self.base_pose();
+            let mut v = f(&p);
+            if let Some(m) = self.motion { v = v.max(f(&Pose { scale: m.end_scale, x: m.end_x, y: m.end_y, ..p })); }
+            return v;
+        }
+        self.keys.iter().map(|k| f(&k.pose())).fold(f32::MIN, f32::max)
+    }
     pub fn is_visual_still(&self) -> bool { self.title.is_some() || self.shape.is_some() }
-    pub fn duration(&self) -> f64 { (self.out - self.input) / self.speed }
+    /// Speed at the end of the clip (the start speed when there is no ramp; reversed clips have none).
+    pub fn end_speed(&self) -> f64 {
+        match self.speed_end { Some(s) if !self.reverse && s.is_finite() && s > 0.0 => s.clamp(0.1, 10.0), _ => self.speed }
+    }
+    pub fn ramped(&self) -> bool { (self.end_speed() - self.speed).abs() > 1e-6 }
+    /// Average speed over the clip.
+    pub fn mean_speed(&self) -> f64 { (self.speed + self.end_speed()) / 2.0 }
+    pub fn duration(&self) -> f64 { (self.out - self.input) / self.mean_speed() }
     pub fn end(&self) -> f64 { self.start + self.duration() }
     pub fn contains(&self, t: f64) -> bool { t >= self.start && t < self.end() }
+    /// Source seconds played from the clip start to `tau` seconds after it (constant speeds outside the clip).
+    pub fn source_offset(&self, tau: f64) -> f64 {
+        let (s0, s1, d) = (self.speed, self.end_speed(), self.duration());
+        if tau <= 0.0 || (s1 - s0).abs() < 1e-9 { return tau * s0; }
+        let tc = tau.min(d);
+        let inside = s0 * tc + (s1 - s0) * tc * tc / (2.0 * d.max(1e-9));
+        inside + (tau - tc) * s1
+    }
+    /// Inverse of `source_offset`: seconds after the clip start when `sigma` source seconds have played.
+    pub fn local_of_offset(&self, sigma: f64) -> f64 {
+        let (s0, s1, d) = (self.speed, self.end_speed(), self.duration());
+        if sigma <= 0.0 || (s1 - s0).abs() < 1e-9 { return sigma / s0; }
+        let total = self.out - self.input;
+        if sigma >= total { return d + (sigma - total) / s1; }
+        let k = (s1 - s0) / d.max(1e-9);
+        (-s0 + (s0 * s0 + 2.0 * k * sigma).max(0.0).sqrt()) / k
+    }
+    /// Speed at `tau` seconds after the clip start.
+    pub fn speed_at(&self, tau: f64) -> f64 {
+        let d = self.duration().max(1e-9);
+        self.speed + (self.end_speed() - self.speed) * (tau / d).clamp(0.0, 1.0)
+    }
     /// Source time shown at timeline time `t` (reversed clips run from `out` down to `input`).
     pub fn source_time(&self, t: f64) -> f64 {
-        if self.reverse && !self.is_visual_still() { self.out - (t - self.start) * self.speed } else { self.input + (t - self.start) * self.speed }
+        if self.reverse && !self.is_visual_still() { self.out - (t - self.start) * self.speed } else { self.input + self.source_offset(t - self.start) }
+    }
+    /// Timeline seconds from the clip start at which source time `s` shows.
+    pub fn local_of_source(&self, s: f64) -> f64 {
+        if self.reverse && !self.is_visual_still() { (self.out - s) / self.speed } else { self.local_of_offset(s - self.input) }
     }
     pub fn fade_factor(&self, t: f64) -> f32 {
         let (a, b) = (t - self.start, self.end() - t);
@@ -472,6 +739,17 @@ pub struct Track {
     #[serde(default)]
     pub locked: bool,
     pub clips: Vec<Clip>,
+    /// Audio tracks: level of the whole track (1 = unchanged, up to 4).
+    #[serde(default = "one_f32")]
+    pub volume: f32,
+    /// Audio tracks: turned down automatically while the other tracks play (music under a voice).
+    #[serde(default)]
+    pub duck: bool,
+}
+impl Track {
+    pub fn new(name: &str, kind: TrackKind) -> Self {
+        Track { name: name.into(), kind, muted: false, hidden: false, locked: false, clips: vec![], volume: 1.0, duck: false }
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -502,7 +780,7 @@ impl TransitionSpan {
 
 impl Default for Project {
     fn default() -> Self {
-        let tr = |n: &str, k| Track { name: n.into(), kind: k, muted: false, hidden: false, locked: false, clips: vec![] };
+        let tr = Track::new;
         Self {
             width: 1920, height: 1080, fps: 30, media: vec![],
             tracks: vec![tr("V2", TrackKind::Video), tr("V1", TrackKind::Video), tr("A1", TrackKind::Audio), tr("A2", TrackKind::Audio)],
@@ -569,6 +847,27 @@ impl Project {
                 right.fade_in = 0.0;
                 c.fade_out = 0.0;
                 c.transition = None;
+                // Keyframes: each part keeps its own, plus the value at the cut so nothing jumps.
+                if !c.keys.is_empty() {
+                    let at = c.pose_at(t);
+                    let tau = t - c.start;
+                    let mut left: Vec<Key> = c.keys.iter().filter(|k| k.t < tau - 1e-6).copied().collect();
+                    left.push(Key::at(tau, at, Ease::Linear));
+                    let mut rk: Vec<Key> = vec![Key::at(0.0, at, c.keys.iter().rev().find(|k| k.t <= tau).map_or(Ease::Linear, |k| k.ease))];
+                    rk.extend(c.keys.iter().filter(|k| k.t > tau + 1e-6).map(|k| Key { t: k.t - tau, ..*k }));
+                    c.keys = left;
+                    right.keys = rk;
+                }
+                // Speed ramp: the speed at the cut ends the left part and starts the right one.
+                if c.ramped() {
+                    let sc = c.speed_at(t - c.start);
+                    right.speed = sc;
+                    c.speed_end = Some(sc);
+                }
+                if let Some(m) = &mut right.mask {
+                    let tau = (t - c.start) as f32;
+                    for p in &mut m.track { p[0] -= tau; }
+                }
                 // Stills, titles and shapes keep input = 0. Motion keeps its end pose on the right part only.
                 if right.title.is_some() || right.shape.is_some() || (right.input == 0.0 && right.media_id.and_then(|m| self.media.iter().find(|x| x.id == m)).is_some_and(|m| m.kind == MediaType::Image)) {
                     right.out = c.out - cut;
@@ -664,6 +963,40 @@ mod compat_tests {
         assert_eq!((b.id, b.input, b.out, b.start), (r, 2.0, 5.0, 1.0));
         assert_eq!(b.source_time(1.0), 5.0);
     }
+    #[test]
+    fn ramp_and_keys() {
+        let mut c = Clip { id: 1, media_id: Some(9), out: 4.0, speed: 1.0, speed_end: Some(3.0), ..Default::default() };
+        assert!((c.duration() - 2.0).abs() < 1e-9);
+        for tau in [0.0, 0.3, 1.0, 1.7, 2.0] {
+            let s = c.source_offset(tau);
+            assert!((c.local_of_offset(s) - tau).abs() < 1e-9, "{tau}");
+        }
+        assert!((c.source_offset(2.0) - 4.0).abs() < 1e-9);
+        let mut p = Project::default();
+        p.media.push(Media { id: 9, name: "v".into(), path: "v".into(), kind: MediaType::Video, duration: 10.0, width: 4, height: 4, has_audio: true });
+        c.keys = vec![Key::at(0.0, c.base_pose(), Ease::Linear), Key::at(2.0, Pose { x: 100.0, ..c.base_pose() }, Ease::Linear)];
+        assert!((c.pose_at(1.0).x - 50.0).abs() < 1e-4);
+        p.tracks[1].clips = vec![c];
+        let r = p.split(1, 1.0).unwrap();
+        let (a, b) = (&p.tracks[1].clips[0], &p.tracks[1].clips[1]);
+        assert!((a.duration() - 1.0).abs() < 1e-9 && (b.duration() - 1.0).abs() < 1e-9 && b.id == r);
+        assert!((a.end_speed() - 2.0).abs() < 1e-9 && (b.speed - 2.0).abs() < 1e-9);
+        assert!((b.pose_at(1.0).x - 50.0).abs() < 1e-4 && (b.pose_at(2.0).x - 100.0).abs() < 1e-4);
+        assert!((a.pose_at(1.0 - 1e-9).x - 50.0).abs() < 1e-3);
+
+        // Keys use clip time even when the clip starts later on the timeline.
+        let mut d = Clip { id: 2, start: 10.0, out: 4.0, ..Default::default() };
+        d.set_key(0.0, d.base_pose(), 0.01);
+        d.set_key(2.0, Pose { scale: 2.0, ..d.base_pose() }, 0.01);
+        assert_eq!(d.keys.len(), 2);
+        assert!((d.keys[1].t - 2.0).abs() < 1e-9 && d.key_near(2.0, 0.01) == Some(1));
+        d.show_pose(1.0);
+        assert!((d.scale - 1.5).abs() < 1e-4 && (d.pose_at(11.0).scale - 1.5).abs() < 1e-4);
+        // What a widget rounds is not an edit.
+        assert!(Pose { scale: 1.2222, ..d.base_pose() }.near(&Pose { scale: 1.22, ..d.base_pose() }));
+        assert!(!Pose { scale: 1.23, ..d.base_pose() }.near(&Pose { scale: 1.22, ..d.base_pose() }));
+    }
+
     #[test]
     fn transition_needs_adjacent_clip() {
         let mut p = Project::default();

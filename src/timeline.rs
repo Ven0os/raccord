@@ -160,7 +160,7 @@ pub fn track_height(k: TrackKind) -> f32 { match k { TrackKind::Video => 58.0, T
 enum Mode { Move, Left, Right, FadeIn, FadeOut }
 
 /// `fade0`: the fade length when a fade knob was grabbed.
-struct Drag { clip: u64, mode: Mode, x0: f32, orig: Span, grab: f64, moved: bool, fade0: f64 }
+struct Drag { clip: u64, mode: Mode, x0: f32, orig: Span, grab: f64, moved: bool, fade0: f64, /** Other selected clips moved along: (id, start at the press). */ group: Vec<(u64, f64)> }
 
 /// Fade length after dragging a fade knob by `dx` seconds (to the right is positive): from `fade0`,
 /// rounded to whole frames, at most what the other fade leaves of the clip.
@@ -189,18 +189,18 @@ fn clip_menu(ui: &mut Ui, c: &Clip, m: Option<&Media>, playhead: f64, locked: bo
     let edit = !locked;
     let moving = m.is_some_and(|m| m.kind != MediaType::Image);
     let video = m.is_some_and(|m| m.kind == MediaType::Video);
-    if locked { ui.label(egui::RichText::new("Piste verrouillée").small().color(TEXT_DIM)); }
-    if menu_item(ui, "Scinder à la tête de lecture", "S", edit && c.contains(playhead)) { cmd = Some(ClipCmd::Split); }
-    if menu_item(ui, "Dupliquer", "Ctrl+D", edit) { cmd = Some(ClipCmd::Duplicate); }
-    if menu_item(ui, "Copier", "Ctrl+C", true) { cmd = Some(ClipCmd::Copy); }
+    if locked { ui.label(egui::RichText::new(crate::i18n::t("Piste verrouillée", "Locked track")).small().color(TEXT_DIM)); }
+    if menu_item(ui, crate::i18n::t("Scinder à la tête de lecture", "Split at the playhead"), "S", edit && c.contains(playhead)) { cmd = Some(ClipCmd::Split); }
+    if menu_item(ui, crate::i18n::t("Dupliquer", "Duplicate"), "Ctrl+D", edit) { cmd = Some(ClipCmd::Duplicate); }
+    if menu_item(ui, crate::i18n::t("Copier", "Copy"), "Ctrl+C", true) { cmd = Some(ClipCmd::Copy); }
     ui.separator();
-    if moving && menu_item(ui, if c.reverse { "Lecture normale" } else { "Lecture à l’envers" }, "Ctrl+R", edit) { cmd = Some(ClipCmd::Reverse); }
-    if video && menu_item(ui, "Figer l’image à la tête de lecture", "F", edit && c.contains(playhead)) { cmd = Some(ClipCmd::Freeze); }
-    if video && m.is_some_and(|m| m.has_audio) && menu_item(ui, "Détacher l’audio", "Ctrl+L", edit && c.volume > 0.0) { cmd = Some(ClipCmd::DetachAudio); }
-    if c.transition.is_some() && menu_item(ui, "Retirer la transition", "", edit) { cmd = Some(ClipCmd::RemoveTransition); }
+    if moving && menu_item(ui, if c.reverse { crate::i18n::t("Lecture normale", "Normal playback") } else { crate::i18n::t("Lecture à l’envers", "Play backwards") }, "Ctrl+R", edit) { cmd = Some(ClipCmd::Reverse); }
+    if video && menu_item(ui, crate::i18n::t("Figer l’image à la tête de lecture", "Freeze the picture at the playhead"), "F", edit && c.contains(playhead)) { cmd = Some(ClipCmd::Freeze); }
+    if video && m.is_some_and(|m| m.has_audio) && menu_item(ui, crate::i18n::t("Détacher l’audio", "Detach the audio"), "Ctrl+L", edit && c.volume > 0.0) { cmd = Some(ClipCmd::DetachAudio); }
+    if c.transition.is_some() && menu_item(ui, crate::i18n::t("Retirer la transition", "Remove the transition"), "", edit) { cmd = Some(ClipCmd::RemoveTransition); }
     ui.separator();
-    if menu_item(ui, "Supprimer", "Suppr", edit) { cmd = Some(ClipCmd::Delete); }
-    if menu_item(ui, "Supprimer et resserrer", "Maj+Suppr", edit) { cmd = Some(ClipCmd::RippleDelete); }
+    if menu_item(ui, crate::i18n::t("Supprimer", "Delete"), crate::i18n::t("Suppr", "Del"), edit) { cmd = Some(ClipCmd::Delete); }
+    if menu_item(ui, crate::i18n::t("Supprimer et resserrer", "Delete and close the gap"), crate::i18n::t("Maj+Suppr", "Shift+Del"), edit) { cmd = Some(ClipCmd::RippleDelete); }
     if let Some(cmd) = cmd {
         ev.push(Event::ClipCmd(c.id, cmd));
         ui.close();
@@ -223,6 +223,12 @@ pub enum Event {
     /// Sets the in point (false) or the out point (true) of the export at a time.
     SetInOut(bool, f64),
     ClearInOut,
+    /// Ctrl+click: adds the clip to the selection, or takes it out.
+    ToggleSelect(u64),
+    /// Clips inside the selection rectangle.
+    SelectMany(Vec<u64>),
+    /// A dropped clip overlapped another one and was moved to the nearest free spot.
+    Overlap,
 }
 
 pub struct Input<'a> {
@@ -230,6 +236,8 @@ pub struct Input<'a> {
     pub waves: &'a HashMap<u64, TextureHandle>,
     pub playhead: f64,
     pub selected: Option<u64>,
+    /// Every selected clip when several are (empty otherwise).
+    pub multi: &'a [u64],
     pub fps: u32,
     /// Library drag in progress (None = nothing). Media drags keep working as before.
     pub drag: Option<DragPayload>,
@@ -250,10 +258,12 @@ pub struct Timeline {
     last_lane_w: f32,
     /// Time the dragged clip snapped to on this frame (drawn as a guide).
     snap_hint: Option<f64>,
+    /// Selection rectangle: where the drag started on an empty lane.
+    marquee: Option<Pos2>,
 }
 
 impl Default for Timeline {
-    fn default() -> Self { Self { pps: 60.0, snap: true, scroll: 0.0, vscroll: 0.0, drag: None, menu_t: None, born: HashMap::new(), born_init: false, last_lane_w: 800.0, snap_hint: None } }
+    fn default() -> Self { Self { pps: 60.0, snap: true, scroll: 0.0, vscroll: 0.0, drag: None, menu_t: None, born: HashMap::new(), born_init: false, last_lane_w: 800.0, snap_hint: None, marquee: None } }
 }
 
 /// Zoom limits (pixels per second).
@@ -376,16 +386,16 @@ impl Timeline {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 2.0;
             use crate::theme::{self, icon};
-            if theme::icon_button_ex(ui, icon::ZOOM_OUT, "Dézoomer ( - )", 26.0, false, true).clicked() { self.zoom_by(1.0 / 1.5, inp.playhead); }
+            if theme::icon_button_ex(ui, icon::ZOOM_OUT, crate::i18n::t("Dézoomer ( - )", "Zoom out ( - )"), 26.0, false, true).clicked() { self.zoom_by(1.0 / 1.5, inp.playhead); }
             let mut z = self.pps;
-            let sl = ui.add(egui::Slider::new(&mut z, MIN_PPS..=MAX_PPS).logarithmic(true).show_value(false)).on_hover_text("Zoom de la timeline");
+            let sl = ui.add(egui::Slider::new(&mut z, MIN_PPS..=MAX_PPS).logarithmic(true).show_value(false)).on_hover_text(crate::i18n::t("Zoom de la timeline", "Timeline zoom"));
             if sl.changed() { self.zoom_by(z / self.pps, inp.playhead); }
-            if theme::icon_button_ex(ui, icon::ZOOM_IN, "Zoomer ( + )", 26.0, false, true).clicked() { self.zoom_by(1.5, inp.playhead); }
-            if theme::icon_button_ex(ui, icon::FIT, "Afficher tout le montage (Maj+Z)", 26.0, false, true).clicked() { self.zoom_to_fit(project, lane_w_guess); }
+            if theme::icon_button_ex(ui, icon::ZOOM_IN, crate::i18n::t("Zoomer ( + )", "Zoom in ( + )"), 26.0, false, true).clicked() { self.zoom_by(1.5, inp.playhead); }
+            if theme::icon_button_ex(ui, icon::FIT, crate::i18n::t("Afficher tout le montage (Maj+Z)", "Show the whole edit (Shift+Z)"), 26.0, false, true).clicked() { self.zoom_to_fit(project, lane_w_guess); }
             ui.add_space(10.0);
-            theme::pill_toggle(ui, &mut self.snap, "Magnétisme").on_hover_text("Aimante les clips aux bords, à la tête de lecture et aux repères (N)");
+            theme::pill_toggle(ui, &mut self.snap, crate::i18n::t("Magnétisme", "Snapping")).on_hover_text(crate::i18n::t("Aimante les clips aux bords, à la tête de lecture et aux repères (N)", "Snaps clips to edges, the playhead and markers (N)"));
             ui.add_space(10.0);
-            ui.label(egui::RichText::new("Ctrl + molette : zoom · molette : défilement · clic droit : menu du clip, ou de la règle (repères, partie à exporter)").small().color(TEXT_DIM));
+            ui.label(egui::RichText::new(crate::i18n::t("Ctrl + molette : zoom · molette : défilement · clic droit : menu du clip, ou de la règle (repères, partie à exporter)", "Ctrl + wheel: zoom · wheel: scroll · right click: clip menu, or ruler menu (markers, part to export)")).small().color(TEXT_DIM));
         });
         ui.add_space(2.0);
         let (rect, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
@@ -529,22 +539,22 @@ impl Timeline {
         let has_range = project.mark_in.is_some() || project.mark_out.is_some();
         rr.context_menu(|ui| match menu_t {
             Some(t) => {
-                if menu_item(ui, "Ajouter un repère ici", "", true) { ev.push(Event::AddMarker(t)); ui.close(); }
-                if menu_item(ui, "Ajouter un repère à la tête de lecture", "M", true) { ev.push(Event::AddMarker(playhead)); ui.close(); }
+                if menu_item(ui, crate::i18n::t("Ajouter un repère ici", "Add a marker here"), "", true) { ev.push(Event::AddMarker(t)); ui.close(); }
+                if menu_item(ui, crate::i18n::t("Ajouter un repère à la tête de lecture", "Add a marker at the playhead"), "M", true) { ev.push(Event::AddMarker(playhead)); ui.close(); }
                 ui.separator();
-                if menu_item(ui, "Début de l’export ici", "I", true) { ev.push(Event::SetInOut(false, t)); ui.close(); }
-                if menu_item(ui, "Fin de l’export ici", "O", true) { ev.push(Event::SetInOut(true, t)); ui.close(); }
-                if menu_item(ui, "Exporter tout le montage", "Maj+X", has_range) { ev.push(Event::ClearInOut); ui.close(); }
+                if menu_item(ui, crate::i18n::t("Début de l’export ici", "Export starts here"), "I", true) { ev.push(Event::SetInOut(false, t)); ui.close(); }
+                if menu_item(ui, crate::i18n::t("Fin de l’export ici", "Export ends here"), "O", true) { ev.push(Event::SetInOut(true, t)); ui.close(); }
+                if menu_item(ui, crate::i18n::t("Exporter tout le montage", "Export the whole edit"), crate::i18n::t("Maj+X", "Shift+X"), has_range) { ev.push(Event::ClearInOut); ui.close(); }
             }
             None => ui.close(),
         });
-        rr.on_hover_text("Clic : aller à · clic droit : repères et plage d’export (ou supprimer le repère visé)");
+        rr.on_hover_text(crate::i18n::t("Clic : aller à · clic droit : repères et plage d’export (ou supprimer le repère visé)", "Click: go to · right click: markers and export range (or delete the marker under the pointer)"));
 
         // Corner: add-track buttons.
         {
             let corner = Rect::from_min_max(rect.min, pos2(lane_left, ruler.bottom()));
             painter.rect_filled(corner, 0.0, HEAD_BG);
-            for (i, (kind, label, tip)) in [(TrackKind::Video, "V", "Ajouter une piste vidéo"), (TrackKind::Audio, "A", "Ajouter une piste audio")].into_iter().enumerate() {
+            for (i, (kind, label, tip)) in [(TrackKind::Video, "V", crate::i18n::t("Ajouter une piste vidéo", "Add a video track")), (TrackKind::Audio, "A", crate::i18n::t("Ajouter une piste audio", "Add an audio track"))].into_iter().enumerate() {
                 let r = Rect::from_min_size(pos2(corner.left() + 8.0 + i as f32 * 44.0, corner.top() + 4.0), vec2(38.0, RULER_H - 8.0));
                 let resp = icon_button(ui, &painter, r, Id::new(("add_track", i)), false, ACCENT, tip, |p, c, col| {
                     icon_plus(p, c - vec2(7.0, 0.0), col);
@@ -561,26 +571,33 @@ impl Timeline {
             if row.bottom() < rows_top || row.top() > rows_bottom { continue; }
             let track = &project.tracks[ti];
             let head = Rect::from_min_max(row.min, pos2(lane_left, row.bottom()));
-            let hresp = ui.interact(head.intersect(heads_clip), Id::new(("head", ti)), Sense::hover());
+            let hresp = ui.interact(head.intersect(heads_clip), Id::new(("head", ti)), Sense::click()).on_hover_text(crate::i18n::t("Clic droit : volume de la piste, baisse automatique", "Right click: track volume, auto ducking"));
             hp.rect_filled(head, 0.0, HEAD_BG);
             let stripe = if track.kind == TrackKind::Video { kind_color(ClipKind::Media(MediaType::Video, false)) } else { kind_color(ClipKind::Media(MediaType::Audio, true)) };
             hp.rect_filled(Rect::from_min_size(head.min + vec2(0.0, 1.0), vec2(3.0, head.height() - 2.0)), 0.0, stripe);
             hp.line_segment([pos2(lane_left - 0.5, head.top()), pos2(lane_left - 0.5, head.bottom())], Stroke::new(1.0, GRID));
             hp.line_segment([pos2(rect.left(), row.bottom() - 0.5), pos2(lane_left, row.bottom() - 0.5)], Stroke::new(1.0, GRID));
             hp.text(head.left_top() + vec2(12.0, 7.0), Align2::LEFT_TOP, &track.name, FontId::proportional(13.5), if track.hidden { TEXT_DIM } else { TEXT });
+            let mut info = vec![];
+            if (track.volume - 1.0).abs() > 1e-3 { info.push(format!("{:.0} %", track.volume * 100.0)); }
+            if track.duck { info.push(crate::i18n::t("baisse auto", "auto ducking").to_string()); }
+            if !info.is_empty() && head.height() > 40.0 {
+                hp.text(head.left_top() + vec2(12.0, 25.0), Align2::LEFT_TOP, info.join(" · "), FontId::proportional(10.5), ACCENT);
+            }
+            let (mut vol, mut duck, kind) = (track.volume, track.duck, track.kind);
             // Buttons row (bottom right): [hide] [lock] [mute].
             let by = head.bottom() - 15.0;
             let mut x = lane_left - 16.0;
             let mut next = || { let r = Rect::from_center_size(pos2(x, by), vec2(24.0, 20.0)); x -= 28.0; r.intersect(heads_clip) };
             let r = next();
-            let tip = if track.muted { "Réactiver le son de la piste" } else { "Couper le son de la piste" };
+            let tip = if track.muted { crate::i18n::t("Réactiver le son de la piste", "Unmute the track") } else { crate::i18n::t("Couper le son de la piste", "Mute the track") };
             if icon_button(ui, &hp, r, Id::new(("mute", ti)), track.muted, DANGER.gamma_multiply(0.8), tip, |p, c, col| icon_speaker(p, c, col, track.muted)).clicked() { ev.push(Event::ToggleMute(ti)); }
             let r = next();
-            let tip = if track.locked { "Déverrouiller la piste" } else { "Verrouiller la piste" };
+            let tip = if track.locked { crate::i18n::t("Déverrouiller la piste", "Unlock the track") } else { crate::i18n::t("Verrouiller la piste", "Lock the track") };
             if icon_button(ui, &hp, r, Id::new(("lock", ti)), track.locked, Color32::from_rgb(176, 128, 52), tip, |p, c, col| icon_lock(p, c, col, track.locked)).clicked() { ev.push(Event::ToggleLocked(ti)); }
             if track.kind == TrackKind::Video {
                 let r = next();
-                let tip = if track.hidden { "Afficher la piste" } else { "Masquer la piste" };
+                let tip = if track.hidden { crate::i18n::t("Afficher la piste", "Show the track") } else { crate::i18n::t("Masquer la piste", "Hide the track") };
                 if icon_button(ui, &hp, r, Id::new(("hide", ti)), track.hidden, Color32::from_rgb(64, 84, 116), tip, |p, c, col| icon_eye(p, c, col, !track.hidden)).clicked() { ev.push(Event::ToggleHidden(ti)); }
             }
             // Remove-track button, shown on hover.
@@ -588,11 +605,25 @@ impl Timeline {
             if rm_hover > 0.01 && n_tracks > 1 {
                 let r = Rect::from_center_size(pos2(lane_left - 14.0, head.top() + 13.0), vec2(18.0, 16.0)).intersect(heads_clip);
                 if r.height() > 4.0 {
-                    let resp = ui.interact(r, Id::new(("rm_track", ti)), Sense::click()).on_hover_text("Supprimer la piste");
+                    let resp = ui.interact(r, Id::new(("rm_track", ti)), Sense::click()).on_hover_text(crate::i18n::t("Supprimer la piste", "Delete the track"));
                     let c = if resp.hovered() { DANGER } else { TEXT_DIM.gamma_multiply(rm_hover) };
                     hp.line_segment([r.center() - vec2(5.0, 0.0), r.center() + vec2(5.0, 0.0)], Stroke::new(2.0, c));
                     if resp.clicked() { ev.push(Event::RemoveTrack(ti)); }
                 }
+            }
+            let mut menu_changed = false;
+            hresp.context_menu(|ui| {
+                ui.label(egui::RichText::new(crate::i18n::t("Volume de la piste", "Track volume")).small().color(TEXT_DIM));
+                menu_changed |= ui.add(egui::Slider::new(&mut vol, 0.0..=2.0).step_by(0.05).custom_formatter(|v, _| format!("{:.0} %", v * 100.0))
+                    .custom_parser(|s| s.trim().trim_end_matches('%').trim().replace(',', ".").parse::<f64>().ok().map(|v| v / 100.0))).changed();
+                menu_changed |= ui.checkbox(&mut duck, crate::i18n::t("Baisser sous les autres pistes", "Duck under the other tracks")).on_hover_text(crate::i18n::t("La musique de cette piste baisse toute seule quand les autres pistes parlent (voix, interview)", "This track's music goes down by itself when the other tracks speak (voice, interview)")).changed();
+                if kind == TrackKind::Video { ui.label(egui::RichText::new(crate::i18n::t("Le son des clips vidéo de la piste suit ces réglages.", "The sound of the track's video clips follows these settings.")).small().color(TEXT_DIM)); }
+                if ui.button(crate::i18n::t("Volume d’origine", "Original volume")).clicked() { vol = 1.0; duck = false; menu_changed = true; ui.close(); }
+            });
+            if menu_changed {
+                project.tracks[ti].volume = vol;
+                project.tracks[ti].duck = duck;
+                ev.push(Event::Edited);
             }
         }
 
@@ -602,7 +633,8 @@ impl Timeline {
             let lane = Rect::from_min_max(pos2(lane_left, row.top()), row.max);
             let vis = lane.intersect(lanes_clip);
             if vis.height() <= 0.0 { continue; }
-            let lr = ui.interact(vis, Id::new(("lane", ti)), Sense::click());
+            let lr = ui.interact(vis, Id::new(("lane", ti)), Sense::click_and_drag());
+            if lr.drag_started() && inp.drag.is_none() { self.marquee = lr.interact_pointer_pos(); }
             if lr.clicked() {
                 ev.push(Event::Select(None));
                 if let Some(p) = lr.interact_pointer_pos() { ev.push(Event::Seek(x2t(p.x))); }
@@ -643,7 +675,8 @@ impl Timeline {
                 let m = c.media_id.and_then(|id| project.media(id));
                 if body.secondary_clicked() { ev.push(Event::Select(Some(c.id))); }
                 body.context_menu(|ui| clip_menu(ui, c, m, inp.playhead, locked, &mut ev));
-                let selected = inp.selected == Some(c.id);
+                let selected = inp.selected == Some(c.id) || inp.multi.contains(&c.id);
+                let ctrl = ui.input(|i| i.modifiers.command);
                 let hov = ui.ctx().animate_bool_with_time(Id::new(("clip_h", c.id)), body.hovered() || preset_target == Some(c.id), 0.12);
                 let sel = ui.ctx().animate_bool_with_time(Id::new(("clip_s", c.id)), selected, 0.18);
                 let base = kind_color(kind);
@@ -699,13 +732,16 @@ impl Timeline {
                     (Some(t), _, _) => format!("T  {}", t.content.replace('\n', " ")),
                     (None, Some(s), _) => s.kind.label().to_string(),
                     (None, None, Some(m)) => m.name.clone(),
-                    _ => "Média manquant".to_string(),
+                    _ => crate::i18n::t("Média manquant", "Missing media").to_string(),
                 };
-                if (c.speed - 1.0).abs() > 1e-9 { label += &format!("  ×{}", c.speed); }
-                if c.reverse { label += "  inversé"; }
+                if (c.speed - 1.0).abs() > 1e-9 && !c.ramped() { label += &format!("  ×{}", (c.speed * 1000.0).round() / 1000.0).replace('.', ","); }
+                if c.reverse { label += crate::i18n::t("  inversé", "  reversed"); }
                 if !c.effects.look_neutral() { label += "  fx"; }
-                if c.effects.cropped() { label += "  rogné"; }
-                if c.effects.keyed() { label += "  fond retiré"; }
+                if c.effects.cropped() { label += crate::i18n::t("  rogné", "  cropped"); }
+                if c.effects.keyed() { label += crate::i18n::t("  fond retiré", "  background removed"); }
+                if c.ramped() { label = format!("{label}  ×{:.2}→{:.2}", c.speed, c.end_speed()).replace(".", ","); }
+                if c.mask.is_some() { label += crate::i18n::t("  masque", "  mask"); }
+                if c.blend != crate::model::BlendMode::Normal { label += &format!("  {}", c.blend.label().to_lowercase()); }
                 let galley = ui.painter().layout_no_wrap(label, FontId::proportional(11.5), Color32::WHITE);
                 let lp = pos2(r.left().max(lane_left) + 7.0, band.center().y - galley.size().y / 2.0);
                 inner.galley(lp, galley, Color32::WHITE);
@@ -713,6 +749,18 @@ impl Timeline {
                 let fade_tri = |a: Pos2, b: Pos2, c: Pos2| inner.add(egui::Shape::convex_polygon(vec![a, b, c], Color32::from_black_alpha(90), Stroke::new(1.0, Color32::from_white_alpha(70))));
                 if c.fade_in > 0.0 { let fx = t2x(c.start + c.fade_in); fade_tri(content.left_top(), content.left_bottom(), pos2(fx, content.top())); }
                 if c.fade_out > 0.0 { let fx = t2x(c.end() - c.fade_out); fade_tri(content.right_top(), pos2(fx, content.top()), content.right_bottom()); }
+                // Keyframes: diamonds on the bottom edge; a click goes to the keyframe.
+                for (ki, k) in c.keys.iter().enumerate() {
+                    let kx = t2x(c.start + k.t);
+                    if kx < r.left() - 1.0 || kx > r.right() + 1.0 { continue; }
+                    let kc = pos2(kx.clamp(r.left() + 5.0, r.right() - 5.0), r.bottom() - 7.0);
+                    let hit = Rect::from_center_size(kc, vec2(11.0, 11.0)).intersect(lanes_clip);
+                    let kr = if hit.width() > 0.0 && hit.height() > 0.0 { Some(ui.interact(hit, Id::new(("key", c.id, ki)), Sense::click()).on_hover_text(crate::i18n::t("Image clé : cliquer pour y aller", "Keyframe: click to go there"))) } else { None };
+                    let on = kr.as_ref().is_some_and(|k| k.hovered()) || (inp.playhead - (c.start + k.t)).abs() < 0.5 / inp.fps.max(1) as f64;
+                    let s = if on { 5.5 } else { 4.5 };
+                    inner.add(egui::Shape::convex_polygon(vec![kc + vec2(0.0, -s), kc + vec2(s, 0.0), kc + vec2(0.0, s), kc + vec2(-s, 0.0)], if on { SNAP } else { Color32::from_rgb(250, 230, 160) }, Stroke::new(1.0, Color32::from_black_alpha(170))));
+                    if kr.is_some_and(|k| k.clicked()) { ev.push(Event::Select(Some(c.id))); ev.push(Event::Seek(c.start + k.t)); }
+                }
                 if locked { hatch(&inner, r, Color32::from_black_alpha(70)); }
                 // Border: selection glow.
                 if sel > 0.0 {
@@ -725,7 +773,7 @@ impl Timeline {
                 }
 
                 if locked {
-                    if body.clicked() { ev.push(Event::Select(Some(c.id))); }
+                    if body.clicked() { ev.push(if ctrl { Event::ToggleSelect(c.id) } else { Event::Select(Some(c.id)) }); }
                     continue;
                 }
                 let hw = HANDLE_W.min(r.width() / 3.0);
@@ -753,7 +801,7 @@ impl Timeline {
                         let hit = Rect::from_center_size(centre, vec2(14.0, 14.0)).intersect(lanes_clip);
                         if hit.width() <= 0.0 || hit.height() <= 0.0 { continue; }
                         let h = ui.interact(hit, Id::new((salt, c.id)), Sense::drag());
-                        let tip = if mode == Mode::FadeIn { "Glisser : fondu d’entrée" } else { "Glisser : fondu de sortie" };
+                        let tip = if mode == Mode::FadeIn { crate::i18n::t("Glisser : fondu d’entrée", "Drag: fade in") } else { crate::i18n::t("Glisser : fondu de sortie", "Drag: fade out") };
                         let h = h.on_hover_text(tip);
                         let ka = ui.ctx().animate_bool_with_time(Id::new((salt, c.id, "a")), h.hovered() || h.dragged(), 0.1);
                         let show = hov.max(sel).max(ka).max(if active { 1.0 } else { 0.0 });
@@ -765,12 +813,19 @@ impl Timeline {
                         if h.drag_started() { grabbed = Some((mode, h.interact_pointer_pos())); }
                     }
                 }
-                if body.clicked() { ev.push(Event::Select(Some(c.id))); }
+                if body.clicked() { ev.push(if ctrl { Event::ToggleSelect(c.id) } else { Event::Select(Some(c.id)) }); }
                 if grabbed.is_none() && body.drag_started() { grabbed = Some((Mode::Move, body.interact_pointer_pos())); }
                 if let (Some((mode, Some(p))), None) = (grabbed, &self.drag) {
-                    ev.push(Event::Select(Some(c.id)));
+                    // A selected clip of a group drags the whole group along.
+                    let in_group = mode == Mode::Move && inp.multi.len() > 1 && inp.multi.contains(&c.id);
+                    let group: Vec<(u64, f64)> = if in_group {
+                        inp.multi.iter().filter(|id| **id != c.id).filter_map(|id| find_clip(project, *id).filter(|(t, _)| !project.tracks[*t].locked).map(|(t, i)| (*id, project.tracks[t].clips[i].start))).collect()
+                    } else {
+                        ev.push(Event::Select(Some(c.id)));
+                        vec![]
+                    };
                     let fade0 = if mode == Mode::FadeOut { c.fade_out } else { c.fade_in };
-                    self.drag = Some(Drag { clip: c.id, mode, x0: p.x, orig: Span { start: c.start, input: c.input, out: c.out }, grab: x2t(p.x) - c.start, moved: false, fade0 });
+                    self.drag = Some(Drag { clip: c.id, mode, x0: p.x, orig: Span { start: c.start, input: c.input, out: c.out }, grab: x2t(p.x) - c.start, moved: false, fade0, group });
                 }
             }
         }
@@ -871,17 +926,35 @@ impl Timeline {
                     if d.moved || (p.x - d.x0).abs() >= 3.0 {
                         d.moved = true;
                         let target_track = rows.iter().position(|r| p.y >= r.top() && p.y < r.bottom()).filter(|&t| !project.tracks[t].locked);
+                        let target_track = if d.group.is_empty() { target_track } else { None };
                         self.snap_hint = apply_drag(project, d, p.x, target_track, &x2t, self.snap, pps, inp.playhead, inp.fps);
+                        if !d.group.is_empty() {
+                            if let Some((ti, ci)) = find_clip(project, d.clip) {
+                                let lo = d.group.iter().map(|g| g.1).fold(d.orig.start, f64::min);
+                                let delta = (project.tracks[ti].clips[ci].start - d.orig.start).max(-lo);
+                                project.tracks[ti].clips[ci].start = d.orig.start + delta;
+                                for (id, s0) in &d.group {
+                                    if let Some((gt, gi)) = find_clip(project, *id) { project.tracks[gt].clips[gi].start = (s0 + delta).max(0.0); }
+                                }
+                            }
+                        }
                         ev.push(Event::Edited);
                     }
                 }
             } else {
                 if d.moved {
-                    if let Some((ti, ci)) = find_clip(project, d.clip) {
+                    if let Some((ti, _)) = find_clip(project, d.clip) {
                         if d.mode == Mode::Move {
-                            let c = &project.tracks[ti].clips[ci];
-                            let s = project.free_start(ti, c.start, c.duration(), Some(c.id));
-                            project.tracks[ti].clips[ci].start = s;
+                            let mut moved = false;
+                            for id in std::iter::once(d.clip).chain(d.group.iter().map(|g| g.0)) {
+                                let Some((ti, ci)) = find_clip(project, id) else { continue };
+                                let c = &project.tracks[ti].clips[ci];
+                                let s = project.free_start(ti, c.start, c.duration(), Some(c.id));
+                                moved |= (s - c.start).abs() > 1e-6;
+                                project.tracks[ti].clips[ci].start = s;
+                                sort_track(project, ti);
+                            }
+                            if moved { ev.push(Event::Overlap); }
                         }
                         sort_track(project, ti);
                     }
@@ -891,11 +964,33 @@ impl Timeline {
             }
         }
         if self.drag.is_none() { self.snap_hint = None; }
+        if let Some(a) = self.marquee {
+            let b = hover.unwrap_or(a);
+            let sel = Rect::from_two_pos(a, b);
+            let mp = painter.with_clip_rect(lanes_clip);
+            mp.rect_filled(sel, 2.0, ACCENT.gamma_multiply(0.12));
+            mp.rect_stroke(sel, 2.0, Stroke::new(1.0, ACCENT), StrokeKind::Inside);
+            if !down {
+                self.marquee = None;
+                if sel.width() > 4.0 || sel.height() > 4.0 {
+                    let mut ids = vec![];
+                    for (ti, row) in rows.iter().enumerate() {
+                        for c in &project.tracks[ti].clips {
+                            let r = Rect::from_min_max(pos2(t2x(c.start), row.top() + 3.0), pos2(t2x(c.end()).max(t2x(c.start) + 2.0), row.bottom() - 3.0));
+                            if r.intersects(sel) { ids.push(c.id); }
+                        }
+                    }
+                    ev.push(Event::SelectMany(ids));
+                }
+            } else {
+                ui.ctx().request_repaint();
+            }
+        }
         // Fade length next to the pointer while a fade knob is dragged.
         if let (Some(d), Some(p)) = (&self.drag, pointer) {
             if let (true, Some((ti, ci))) = (matches!(d.mode, Mode::FadeIn | Mode::FadeOut), find_clip(project, d.clip)) {
                 let c = &project.tracks[ti].clips[ci];
-                let text = if d.mode == Mode::FadeIn { format!("Fondu d’entrée : {}", secs_fr(c.fade_in)) } else { format!("Fondu de sortie : {}", secs_fr(c.fade_out)) };
+                let text = if d.mode == Mode::FadeIn { if crate::i18n::english() { format!("Fade in: {}", secs_fr(c.fade_in)) } else { format!("Fondu d’entrée : {}", secs_fr(c.fade_in)) } } else { if crate::i18n::english() { format!("Fade out: {}", secs_fr(c.fade_out)) } else { format!("Fondu de sortie : {}", secs_fr(c.fade_out)) } };
                 let galley = ui.painter().layout_no_wrap(text, FontId::proportional(12.0), Color32::WHITE);
                 let at = pos2(p.x + 14.0, p.y - 26.0);
                 let bg = Rect::from_min_size(at, galley.size()).expand2(vec2(7.0, 4.0));
@@ -1067,7 +1162,7 @@ mod tests {
         let frame = |events: Vec<egui::Event>, tl: &mut Timeline, p: &mut Project| {
             let raw = egui::RawInput { screen_rect: Some(screen), events, ..Default::default() };
             let _ = ctx.run_ui(raw, |ui| {
-                let inp = Input { thumbs: &thumbs, waves: &waves, playhead: 0.0, selected: Some(5), fps: 25, drag: None, follow: false };
+                let inp = Input { thumbs: &thumbs, waves: &waves, playhead: 0.0, selected: Some(5), multi: &[], fps: 25, drag: None, follow: false };
                 tl.show(ui, p, inp);
             });
         };

@@ -75,10 +75,24 @@ pub struct Recorder { pub out: PathBuf, child: Option<Child>, started: Instant }
 impl Recorder {
     /// Starts ffmpeg writing an MP4 to `out`. Errors are French messages.
     pub fn start(opts: &RecordOptions, out: &Path) -> Result<Self, String> {
-        if let Some((_, _, w, h)) = opts.region { if w < 2 || h < 2 { return Err("La zone à enregistrer est trop petite.".into()); } }
+        if let Some((_, _, w, h)) = opts.region { if w < 2 || h < 2 { return Err(crate::i18n::t("La zone à enregistrer est trop petite.", "The area to record is too small.").into()); } }
+        Self::spawn(args(opts, out), out)
+    }
+    /// Sound only, from microphone `mic` (voice-over), as AAC in a fragmented MP4 that stays readable
+    /// if Raccord stops on the way.
+    pub fn start_audio(mic: &str, out: &Path) -> Result<Self, String> {
+        let input = if cfg!(target_os = "macos") { vec!["-f".to_string(), "avfoundation".into(), "-i".into(), format!(":{mic}")] }
+            else { vec!["-f".to_string(), "dshow".into(), "-i".into(), format!("audio={mic}")] };
+        let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-y"].iter().map(|s| s.to_string()).collect();
+        a.extend(input);
+        a.extend(["-vn", "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-movflags", "+frag_keyframe+empty_moov+default_base_moof", "-flush_packets", "1", "-f", "mp4"].iter().map(|s| s.to_string()));
+        a.push(out.to_string_lossy().into_owned());
+        Self::spawn(a, out)
+    }
+    fn spawn(args: Vec<String>, out: &Path) -> Result<Self, String> {
         if let Some(dir) = out.parent() { if !dir.as_os_str().is_empty() { let _ = std::fs::create_dir_all(dir); } }
-        let mut child = command("ffmpeg").args(args(opts, out)).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()
-            .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { "ffmpeg est introuvable. Installez ffmpeg et ajoutez-le au PATH.".to_string() } else { format!("Impossible de lancer l'enregistrement : {e}") })?;
+        let mut child = command("ffmpeg").args(args).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()
+            .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { crate::i18n::t("ffmpeg est introuvable. Installez ffmpeg et ajoutez-le au PATH.", "ffmpeg not found. Install ffmpeg and add it to the PATH.").to_string() } else { if crate::i18n::english() { format!("Cannot start the recording: {e}") } else { format!("Impossible de lancer l'enregistrement : {e}") } })?;
         // A wrong microphone or region makes ffmpeg exit at once: report it now.
         let t0 = Instant::now();
         while t0.elapsed() < Duration::from_millis(400) {
@@ -86,7 +100,7 @@ impl Recorder {
                 let mut s = String::new();
                 if let Some(mut e) = child.stderr.take() { let _ = std::io::Read::read_to_string(&mut e, &mut s); }
                 let last = s.lines().filter(|l| !l.trim().is_empty()).last().unwrap_or("").to_string();
-                return Err(format!("L'enregistrement n'a pas pu démarrer : {last}"));
+                return Err(if crate::i18n::english() { format!("The recording could not start: {last}") } else { format!("L'enregistrement n'a pas pu démarrer : {last}") });
             }
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -108,7 +122,7 @@ impl Recorder {
                 _ => { let _ = child.kill(); let _ = child.wait(); break; }
             }
         }
-        if std::fs::metadata(&self.out).map(|m| m.len() > 0).unwrap_or(false) { Ok(self.out.clone()) } else { Err("L'enregistrement est vide.".into()) }
+        if std::fs::metadata(&self.out).map(|m| m.len() > 0).unwrap_or(false) { Ok(self.out.clone()) } else { Err(crate::i18n::t("L'enregistrement est vide.", "The recording is empty.").into()) }
     }
 }
 impl Drop for Recorder {

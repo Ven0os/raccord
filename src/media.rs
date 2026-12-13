@@ -148,9 +148,9 @@ impl Drop for ChildGuard {
 
 fn spawn_err(e: std::io::Error, prog: &str) -> String {
     if e.kind() == std::io::ErrorKind::NotFound {
-        format!("{prog} est introuvable. {INSTALL_HINT}.")
+        if crate::i18n::english() { format!("{prog} not found. {INSTALL_HINT}.") } else { format!("{prog} est introuvable. {INSTALL_HINT}.") }
     } else {
-        format!("Impossible de lancer {prog} : {e}")
+        if crate::i18n::english() { format!("Cannot start {prog}: {e}") } else { format!("Impossible de lancer {prog} : {e}") }
     }
 }
 
@@ -196,24 +196,24 @@ pub fn sequence_in(dir: &Path) -> Option<Sequence> {
 /// Imports a folder of numbered pictures as one video clip: the pictures are joined into a high-quality
 /// video in Raccord's folder (one picture per frame at SEQUENCE_FPS), which is then read like any video.
 fn probe_sequence(dir: &Path, id: u64) -> Result<Media, String> {
-    let s = sequence_in(dir).ok_or("Ce dossier ne contient pas de séquence d’images numérotées (au moins 8 images).")?;
-    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "séquence".into());
+    let s = sequence_in(dir).ok_or(crate::i18n::t("Ce dossier ne contient pas de séquence d’images numérotées (au moins 8 images).", "This folder holds no numbered picture sequence (at least 8 pictures)."))?;
+    let name = dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| crate::i18n::t("séquence", "sequence").into());
     let out = app_dir("sequences").join(format!("{name}-{}-{}.mp4", s.start, s.count));
     let status = command("ffmpeg")
         .args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-framerate", &SEQUENCE_FPS.to_string(), "-start_number", &s.start.to_string(), "-i"])
         .arg(dir.join(&s.pattern))
         .args(["-frames:v", &s.count.to_string(), "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-c:v", "libx264", "-preset", "veryfast", "-crf", "12", "-pix_fmt", "yuv420p", "-movflags", "+faststart"])
         .arg(&out).stdin(Stdio::null()).status().map_err(|e| spawn_err(e, "ffmpeg"))?;
-    if !status.success() { return Err("Lecture de la séquence d’images impossible.".into()); }
+    if !status.success() { return Err(crate::i18n::t("Lecture de la séquence d’images impossible.", "Cannot read the picture sequence.").into()); }
     let mut m = probe(&out, id)?;
-    m.name = format!("{name} (séquence de {} images)", s.count);
+    m.name = if crate::i18n::english() { format!("{name} (sequence of {} pictures)", s.count) } else { format!("{name} (séquence de {} images)", s.count) };
     Ok(m)
 }
 
 pub fn probe(path: &Path, id: u64) -> Result<Media, String> {
     if path.is_dir() { return probe_sequence(path, id); }
     if !path.is_file() {
-        return Err(format!("Fichier introuvable : {}", path.display()));
+        return Err(if crate::i18n::english() { format!("File not found: {}", path.display()) } else { format!("Fichier introuvable : {}", path.display()) });
     }
     let out = command("ffprobe")
         .args(["-v", "error", "-print_format", "json", "-show_format", "-show_streams"])
@@ -222,15 +222,15 @@ pub fn probe(path: &Path, id: u64) -> Result<Media, String> {
         .output()
         .map_err(|e| spawn_err(e, "ffprobe"))?;
     if !out.status.success() {
-        return Err("Fichier non reconnu comme média.".into());
+        return Err(crate::i18n::t("Fichier non reconnu comme média.", "File not recognized as media.").into());
     }
-    let info: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|_| "Fichier non reconnu comme média.".to_string())?;
+    let info: serde_json::Value = serde_json::from_slice(&out.stdout).map_err(|_| crate::i18n::t("Fichier non reconnu comme média.", "File not recognized as media.").to_string())?;
     let empty = vec![];
     let streams = info["streams"].as_array().unwrap_or(&empty);
     let v = streams.iter().find(|s| s["codec_type"] == "video" && s["disposition"]["attached_pic"].as_i64().unwrap_or(0) == 0);
     let a = streams.iter().find(|s| s["codec_type"] == "audio");
     if v.is_none() && a.is_none() {
-        return Err("Fichier non reconnu comme média.".into());
+        return Err(crate::i18n::t("Fichier non reconnu comme média.", "File not recognized as media.").into());
     }
     let num = |x: &serde_json::Value| -> f64 {
         x.as_f64().or_else(|| x.as_str().and_then(|s| s.parse().ok())).unwrap_or(0.0)
@@ -268,7 +268,7 @@ pub fn probe(path: &Path, id: u64) -> Result<Media, String> {
         m.duration = if fdur > 0.0 { fdur } else { num(&a.unwrap()["duration"]) };
     }
     if !(m.duration > 0.0) {
-        return Err("Durée du média inconnue.".into());
+        return Err(crate::i18n::t("Durée du média inconnue.", "Unknown media duration.").into());
     }
     Ok(m)
 }
@@ -294,7 +294,7 @@ fn user_vf(media: &Media, vf: &str) -> String {
 /// max(scale, end_scale), so blur matches export.
 pub fn frame_at(media: &Media, t: f64, max_w: u32, max_h: u32, vf: &str) -> Result<Frame, String> {
     if media.kind == MediaType::Audio {
-        return Err("Ce média n'a pas d'image.".into());
+        return Err(crate::i18n::t("Ce média n'a pas d'image.", "This media has no picture.").into());
     }
     let (w, h) = fit(media.width, media.height, max_w, max_h);
     let grab = |t: f64| -> Result<Vec<u8>, String> {
@@ -305,7 +305,7 @@ pub fn frame_at(media: &Media, t: f64, max_w: u32, max_h: u32, vf: &str) -> Resu
         c.args(["-frames:v", "1", "-an", "-sn", "-vf", &format!("scale={w}:{h}:flags=bilinear,{}format=rgba", user_vf(media, vf)), "-f", "rawvideo", "-pix_fmt", "rgba", "pipe:1"]);
         let out = c.stdin(Stdio::null()).output().map_err(|e| spawn_err(e, "ffmpeg"))?;
         if !out.status.success() {
-            return Err(format!("Impossible de lire l'image : {}", stderr_tail(&out.stderr)));
+            return Err(if crate::i18n::english() { format!("Cannot read the picture: {}", stderr_tail(&out.stderr)) } else { format!("Impossible de lire l'image : {}", stderr_tail(&out.stderr)) });
         }
         Ok(out.stdout)
     };
@@ -319,7 +319,7 @@ pub fn frame_at(media: &Media, t: f64, max_w: u32, max_h: u32, vf: &str) -> Resu
         back *= 2.0;
     }
     if data.len() < need {
-        return Err("Aucune image à cet instant.".into());
+        return Err(crate::i18n::t("Aucune image à cet instant.", "No picture at this moment.").into());
     }
     data.truncate(need);
     Ok(Frame { width: w, height: h, rgba: data })
@@ -333,7 +333,7 @@ pub struct VideoStream {
 impl VideoStream {
     pub fn open(media: &Media, start_source: f64, speed: f64, fps: u32, max_w: u32, max_h: u32, vf: &str) -> Result<Self, String> {
         if media.kind == MediaType::Audio {
-            return Err("Ce média n'a pas d'image.".into());
+            return Err(crate::i18n::t("Ce média n'a pas d'image.", "This media has no picture.").into());
         }
         let (w, h) = fit(media.width, media.height, max_w, max_h);
         let fps = fps.clamp(1, 240);
@@ -362,7 +362,7 @@ impl VideoStream {
                 if stdout.read_exact(&mut buf).is_err() { break; }
                 if tx.send(Frame { width: w, height: h, rgba: buf }).is_err() { break; }
             }
-        }).map_err(|e| format!("Impossible de lancer le décodage : {e}"))?;
+        }).map_err(|e| if crate::i18n::english() { format!("Cannot start decoding: {e}") } else { format!("Impossible de lancer le décodage : {e}") })?;
         Ok(Self { rx, child: ChildGuard::new(child) })
     }
     /// Non-blocking: next decoded frame if one is ready. Dropping the stream kills ffmpeg.
@@ -383,7 +383,7 @@ impl Drop for VideoStream {
 /// Blocking: waveform picture of the whole file (white on transparent).
 pub fn waveform(media: &Media, w: u32, h: u32) -> Result<Frame, String> {
     if !media.has_audio {
-        return Err("Ce média n'a pas de son.".into());
+        return Err(crate::i18n::t("Ce média n'a pas de son.", "This media has no sound.").into());
     }
     let (w, h) = (w.max(2), h.max(2));
     let out = command("ffmpeg")
@@ -397,7 +397,7 @@ pub fn waveform(media: &Media, w: u32, h: u32) -> Result<Frame, String> {
         .map_err(|e| spawn_err(e, "ffmpeg"))?;
     let need = (w * h * 4) as usize;
     if !out.status.success() || out.stdout.len() < need {
-        return Err(format!("Impossible de générer la forme d'onde : {}", stderr_tail(&out.stderr)));
+        return Err(if crate::i18n::english() { format!("Cannot make the waveform: {}", stderr_tail(&out.stderr)) } else { format!("Impossible de générer la forme d'onde : {}", stderr_tail(&out.stderr)) });
     }
     let mut rgba = out.stdout;
     rgba.truncate(need);
@@ -526,4 +526,168 @@ pub(crate) mod tests {
         assert!(tallest >= 18, "{tallest}");
         assert!(waveform(&probe(&v, 2).unwrap(), 400, 60).is_err());
     }
+}
+
+/* ---------------- proxies ---------------- */
+
+/// Light copy of a video used by the preview in place of the original (540p, fast to decode).
+/// Its path comes from the original's path, size and date, so an edited file gets a new one.
+pub fn proxy_path(m: &Media) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    m.path.hash(&mut h);
+    if let Ok(md) = std::fs::metadata(&m.path) {
+        md.len().hash(&mut h);
+        if let Ok(t) = md.modified() { t.hash(&mut h); }
+    }
+    app_dir("proxies").join(format!("{:016x}.mp4", h.finish()))
+}
+
+/// Proxy of a video that already exists, cached per media path.
+pub fn proxy_of(m: &Media) -> Option<PathBuf> {
+    use std::sync::{Mutex, OnceLock};
+    static SEEN: OnceLock<Mutex<std::collections::HashMap<PathBuf, (std::time::Instant, Option<PathBuf>)>>> = OnceLock::new();
+    if m.kind != MediaType::Video { return None; }
+    let map = SEEN.get_or_init(Default::default);
+    if let Ok(g) = map.lock() {
+        if let Some((t, p)) = g.get(&m.path) { if t.elapsed().as_secs() < 2 { return p.clone(); } }
+    }
+    let p = proxy_path(m);
+    let r = std::fs::metadata(&p).is_ok_and(|md| md.len() > 0).then_some(p);
+    if let Ok(mut g) = map.lock() { g.insert(m.path.clone(), (std::time::Instant::now(), r.clone())); }
+    r
+}
+
+/// The media the preview decodes: its proxy when there is one (same timing, lighter picture).
+pub fn preview_media(m: &Media) -> Media {
+    match proxy_of(m) {
+        Some(p) => Media { path: p, ..m.clone() },
+        None => m.clone(),
+    }
+}
+
+/// Videos large enough to deserve a proxy (more than 1080p, or HEVC-like bitrates).
+pub fn wants_proxy(m: &Media) -> bool { m.kind == MediaType::Video && (m.width as u64 * m.height as u64 > 1920 * 1080 || m.width > 2560) }
+
+/// Blocking: makes the proxy of `m` (540p H.264, all keyframes close together for fast seeks).
+/// `cancel` stops it; `progress` gets 0..1.
+pub fn make_proxy(m: &Media, cancel: &std::sync::atomic::AtomicBool, progress: impl Fn(f32)) -> Result<PathBuf, String> {
+    use std::io::BufRead;
+    let out = proxy_path(m);
+    let part = out.with_extension("part.mp4");
+    let mut c = command("ffmpeg");
+    c.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-progress", "pipe:1", "-nostats", "-i"]).arg(&m.path)
+        .args(["-map", "0:v:0", "-an", "-sn", "-vf", "scale=-2:'min(540,ih)'", "-c:v", "libx264", "-preset", "veryfast", "-crf", "26",
+            "-g", "15", "-pix_fmt", "yuv420p", "-movflags", "+faststart"]).arg(&part);
+    let mut child = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| spawn_err(e, "ffmpeg"))?;
+    let stdout = child.stdout.take().unwrap();
+    let mut err = child.stderr.take().unwrap();
+    let errs = std::thread::spawn(move || { let mut v = vec![]; let _ = std::io::Read::read_to_end(&mut err, &mut v); v });
+    for line in std::io::BufReader::new(stdout).lines().map_while(Result::ok) {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) { let _ = child.kill(); break; }
+        if let Some(v) = line.strip_prefix("out_time_us=").and_then(|v| v.trim().parse::<f64>().ok()) {
+            progress(((v / 1e6) / m.duration.max(0.1)).clamp(0.0, 1.0) as f32);
+        }
+    }
+    let st = child.wait().map_err(|e| e.to_string())?;
+    let e = errs.join().unwrap_or_default();
+    if cancel.load(std::sync::atomic::Ordering::Relaxed) { let _ = std::fs::remove_file(&part); return Err(crate::i18n::t("Annulé.", "Cancelled.").into()); }
+    if !st.success() { let _ = std::fs::remove_file(&part); return Err(format!("Proxy impossible : {}", stderr_tail(&e))); }
+    std::fs::rename(&part, &out).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/* ---------------- stabilization ---------------- */
+
+/// Blocking: stabilized copy of the video `m` (two vidstab passes), written beside Raccord's data.
+pub fn stabilize(m: &Media, strength: f32, cancel: &std::sync::atomic::AtomicBool) -> Result<PathBuf, String> {
+    use std::hash::{Hash, Hasher};
+    let dir = app_dir("stabilise");
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (&m.path, (strength * 100.0) as i32).hash(&mut h);
+    let stem = m.path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| "video".into());
+    let out = dir.join(format!("{stem} (stabilisée {:08x}).mp4", h.finish() as u32));
+    if out.is_file() { return Ok(out); }
+    // vidstab writes its transforms to a file named in the filter graph: keep that path free of
+    // characters the graph would read as syntax.
+    let trf = std::env::temp_dir().join(format!("raccord_{:016x}.trf", h.finish()));
+    let trf_s = trf.to_string_lossy().replace('\\', "/").replace(':', "\\:");
+    let run = |args: Vec<String>| -> Result<(), String> {
+        let mut child = command("ffmpeg").args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| spawn_err(e, "ffmpeg"))?;
+        let mut err = child.stderr.take().unwrap();
+        let errs = std::thread::spawn(move || { let mut v = vec![]; let _ = std::io::Read::read_to_end(&mut err, &mut v); v });
+        loop {
+            if cancel.load(std::sync::atomic::Ordering::Relaxed) { let _ = child.kill(); let _ = child.wait(); return Err(crate::i18n::t("Annulé.", "Cancelled.").into()); }
+            match child.try_wait() {
+                Ok(Some(s)) if s.success() => return Ok(()),
+                Ok(Some(_)) => return Err(format!("Stabilisation impossible : {}", stderr_tail(&errs.join().unwrap_or_default()))),
+                Ok(None) => std::thread::sleep(std::time::Duration::from_millis(100)),
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+    };
+    let shak = ((strength.clamp(0.0, 1.0) * 9.0) as i32 + 1).to_string();
+    let smooth = ((strength.clamp(0.0, 1.0) * 40.0) as i32 + 5).to_string();
+    let p = m.path.to_string_lossy().into_owned();
+    run(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", &p, "-vf", &format!("vidstabdetect=shakiness={shak}:accuracy=12:result='{trf_s}'"), "-f", "null", "-"].iter().map(|s| s.to_string()).collect())?;
+    let part = out.with_extension("part.mp4");
+    let r = run(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", &p, "-vf", &format!("vidstabtransform=input='{trf_s}':smoothing={smooth}:zoom=0:optzoom=1,unsharp=5:5:0.6"),
+        "-map", "0:v:0", "-map", "0:a?", "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy"].iter().map(|s| s.to_string()).chain([part.to_string_lossy().into_owned()]).collect());
+    let _ = std::fs::remove_file(&trf);
+    if let Err(e) = r { let _ = std::fs::remove_file(&part); return Err(e); }
+    std::fs::rename(&part, &out).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/* ---------------- automatic subtitles ---------------- */
+
+/// Where the speech recognition model is kept (whisper.cpp "base", multilingual).
+pub fn whisper_model() -> PathBuf { app_dir("modeles").join("ggml-base.bin") }
+pub const WHISPER_URL: &str = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.bin";
+
+/// Blocking: downloads the speech model (about 148 Mo) with curl.
+pub fn download_whisper_model(cancel: &std::sync::atomic::AtomicBool) -> Result<PathBuf, String> {
+    let out = whisper_model();
+    let part = out.with_extension("part");
+    let mut child = command("curl").args(["-fsSL", "--max-time", "1800", "-o"]).arg(&part).arg(WHISPER_URL)
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| spawn_err(e, "curl"))?;
+    loop {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) { let _ = child.kill(); let _ = child.wait(); let _ = std::fs::remove_file(&part); return Err(crate::i18n::t("Annulé.", "Cancelled.").into()); }
+        match child.try_wait() {
+            Ok(Some(s)) if s.success() => break,
+            Ok(Some(_)) => { let _ = std::fs::remove_file(&part); return Err("Téléchargement du modèle impossible.".into()); }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(200)),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    if std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0) < 50_000_000 { let _ = std::fs::remove_file(&part); return Err("Le modèle téléchargé est incomplet.".into()); }
+    std::fs::rename(&part, &out).map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+/// Blocking: subtitles (SRT text) of the speech in `audio` (a file ffmpeg reads), with the whisper
+/// filter of ffmpeg. `lang` = "fr", "en" or "auto".
+pub fn transcribe(audio: &Path, lang: &str, cancel: &std::sync::atomic::AtomicBool) -> Result<String, String> {
+    let model = whisper_model();
+    if !model.is_file() { return Err("Le modèle de reconnaissance vocale n'est pas installé.".into()); }
+    let srt = std::env::temp_dir().join(format!("raccord_whisper_{}.srt", std::process::id()));
+    let esc = |p: &Path| p.to_string_lossy().replace('\\', "/").replace(':', "\\:");
+    let lang = if ["fr", "en", "auto"].contains(&lang) { lang } else { "auto" };
+    let af = format!("aresample=16000,whisper=model='{}':language={lang}:queue=8:destination='{}':format=srt", esc(&model), esc(&srt));
+    let mut child = command("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"]).arg(audio)
+        .args(["-vn", "-af", &af, "-f", "null", "-"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped()).spawn().map_err(|e| spawn_err(e, "ffmpeg"))?;
+    let mut err = child.stderr.take().unwrap();
+    let errs = std::thread::spawn(move || { let mut v = vec![]; let _ = std::io::Read::read_to_end(&mut err, &mut v); v });
+    loop {
+        if cancel.load(std::sync::atomic::Ordering::Relaxed) { let _ = child.kill(); let _ = child.wait(); return Err(crate::i18n::t("Annulé.", "Cancelled.").into()); }
+        match child.try_wait() {
+            Ok(Some(s)) if s.success() => break,
+            Ok(Some(_)) => return Err(format!("Reconnaissance vocale impossible : {}", stderr_tail(&errs.join().unwrap_or_default()))),
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(150)),
+            Err(e) => return Err(e.to_string()),
+        }
+    }
+    let s = std::fs::read_to_string(&srt).map_err(|_| "Aucune parole reconnue.".to_string())?;
+    let _ = std::fs::remove_file(&srt);
+    Ok(s)
 }

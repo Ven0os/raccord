@@ -52,9 +52,9 @@ fn release_from(json: &Value) -> Option<Release> {
 /// The latest release when it is newer than this program, None when Raccord is up to date.
 pub fn check() -> Result<Option<Release>, String> {
     let out = command("curl").args(["-fsSL", "--max-time", "15", "-H", "Accept: application/vnd.github+json", "-A", "Raccord-updater", LATEST])
-        .stdin(Stdio::null()).output().map_err(|e| format!("Vérification impossible : {e}"))?;
-    if !out.status.success() { return Err("Vérification impossible : GitHub ne répond pas.".into()); }
-    let json: Value = serde_json::from_slice(&out.stdout).map_err(|_| "Réponse de GitHub illisible.".to_string())?;
+        .stdin(Stdio::null()).output().map_err(|e| if crate::i18n::english() { format!("Cannot check: {e}") } else { format!("Vérification impossible : {e}") })?;
+    if !out.status.success() { return Err(crate::i18n::t("Vérification impossible : GitHub ne répond pas.", "Cannot check: GitHub does not answer.").into()); }
+    let json: Value = serde_json::from_slice(&out.stdout).map_err(|_| crate::i18n::t("Réponse de GitHub illisible.", "Unreadable answer from GitHub.").to_string())?;
     Ok(release_from(&json).filter(|r| newer(&r.version, env!("CARGO_PKG_VERSION"))))
 }
 
@@ -65,7 +65,7 @@ pub fn install(url: &str) -> Result<(), String> {
     let file: PathBuf = std::env::temp_dir().join("Raccord-Setup.exe");
     let ok = command("curl").args(["-fsSL", "--max-time", "600", "-o"]).arg(&file).arg(url)
         .stdin(Stdio::null()).status().is_ok_and(|s| s.success());
-    if !ok || !file.is_file() { return Err("Le téléchargement de la mise à jour a échoué.".into()); }
+    if !ok || !file.is_file() { return Err(crate::i18n::t("Le téléchargement de la mise à jour a échoué.", "Downloading the update failed.").into()); }
     // PowerShell waits for the installer, then starts the installed Raccord again: a silent install
     // skips the installer's own "launch Raccord" step.
     // An installed copy is updated where it is; a portable copy is left alone and the installed one opens.
@@ -76,7 +76,7 @@ pub fn install(url: &str) -> Result<(), String> {
         "Start-Process -Wait -FilePath '{}' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/CLOSEAPPLICATIONS','/DIR=\"{}\"'; Start-Process -FilePath '{}'",
         q(&file), q(&dir), q(&dir.join("Raccord.exe")));
     command("powershell").args(["-NoProfile", "-NonInteractive", "-Command", &script]).spawn()
-        .map(|_| ()).map_err(|e| format!("L’installation n’a pas démarré : {e}"))
+        .map(|_| ()).map_err(|e| if crate::i18n::english() { format!("The installation did not start: {e}") } else { format!("L’installation n’a pas démarré : {e}") })
 }
 
 /// True when Raccord runs from the folder its installer made (the uninstaller sits beside it).
@@ -86,7 +86,7 @@ pub fn installed_copy(dir: &std::path::Path) -> bool { dir.join("unins000.exe").
 /// Other systems: the release page opens in the browser (the download replaces the app by hand).
 #[cfg(not(windows))]
 pub fn install(_url: &str) -> Result<(), String> {
-    command("open").arg(PAGE).spawn().map(|_| ()).map_err(|e| format!("Ouverture impossible : {e}"))
+    command("open").arg(PAGE).spawn().map(|_| ()).map_err(|e| (if crate::i18n::english() { format!("Cannot open: {e}") } else { format!("Ouverture impossible : {e}") }))
 }
 
 #[cfg(test)]

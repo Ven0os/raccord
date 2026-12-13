@@ -2,7 +2,7 @@
 
 # Raccord
 
-Logiciel de montage vidéo natif pour **Windows** et **Mac**, écrit en Rust (egui). Version actuelle : **0.1.5**.
+Logiciel de montage vidéo natif pour **Windows** et **Mac**, écrit en Rust (egui). Version actuelle : **0.2.0**.
 
 Raccord réunit dans une seule fenêtre ce qu’il faut pour monter une vidéo du début à la fin : import des rushs,
 timeline multipiste magnétique, 55 transitions, effets et étalonnage, fond vert, titres animés, sous-titres, formes
@@ -73,6 +73,9 @@ dans l’Explorateur, ou lancez `Raccord.exe projet.json`.
 - Projets récents : bouton horloge à côté d’« Ouvrir », avec les 8 derniers projets (dossier à droite, chemin complet
   au survol) ; un projet déplacé ou supprimé apparaît grisé.
 - Aide des raccourcis : bouton « i » de la barre du haut ou F1.
+- Interface en français ou en anglais : bouton EN / FR de la barre du haut (choix gardé d’une session à l’autre).
+- Tâches de fond (stabilisation, proxy, suivi d’objet, sous-titres automatiques) : panneau en bas à gauche, avec
+  progression et bouton d’annulation.
 
 ### Médias et import
 
@@ -82,10 +85,19 @@ dans l’Explorateur, ou lancez `Raccord.exe projet.json`.
 - « Ajouter au montage à l’import » : les fichiers importés se placent à la suite sur la timeline, dans l’ordre choisi.
 - Bouton « + » sur une carte de média : l’insère à la tête de lecture.
 - Recherche par nom (accents et majuscules ignorés) et filtre Tout / Vidéos / Sons / Images, dès 2 médias.
+- Proxies : une vidéo plus grande que 1080p reçoit seule une copie légère en 540p pour un aperçu fluide ; l’export
+  utilise toujours l’original. Bouton « Créer un proxy » dans l’inspecteur pour les autres.
 
 ### Timeline et montage
 
 - Pistes vidéo et audio en nombre libre, chacune masquable, muette et verrouillable ; marqueurs.
+- Sélection multiple : Ctrl+clic, rectangle tracé sur une zone vide ou Ctrl+A. Le groupe se déplace, se copie et se
+  supprime d’un bloc ; un réglage changé dans l’inspecteur s’applique à tous les clips choisis.
+- Un clip lâché sur un autre est replacé au premier espace libre, avec un message.
+- Clic droit sur l’en-tête d’une piste : volume de la piste et « Baisser sous les autres pistes » (la musique baisse
+  seule quand une voix parle sur une autre piste).
+- Voix off : bouton micro de la barre de lecture. La voix s’enregistre pendant la lecture et se place à la tête de
+  lecture sur une piste audio.
 - Magnétisme (bords des clips, tête de lecture, repères) avec ligne guide, touche N pour le couper.
 - Zoom par curseur, clavier ou Ctrl + molette (2 à 800 pixels par seconde) ; formes d’onde lisibles même pour un son
   faible.
@@ -114,16 +126,26 @@ dans l’Explorateur, ou lancez `Raccord.exe projet.json`.
 
 Réglages du clip sélectionné, par sections :
 
-- **Temps** : vitesse (0,25× à 4×), ralenti en un clic, lecture inversée.
+- **Temps** : vitesse au millième (0,25× à 4×), rampe de vitesse (vitesse de début et de fin), ralenti en un clic,
+  lecture inversée.
 - **Transition** vers le clip suivant.
-- **Image** : placement en un clic (Ajuster, Remplir, incrustation dans un coin), échelle, position, rotation, opacité.
+- **Image** : placement en un clic (Ajuster, Remplir, incrustation dans un coin), échelle, position, rotation, opacité,
+  mode de fusion (produit, superposition claire, incrustation, addition, assombrir, éclaircir, différence),
+  stabilisation et proxy.
+- **Animation** : images clés de position, échelle, rotation, opacité et volume, avec courbe (linéaire, accélération,
+  décélération, douce). Une fois la première posée, tout changement à un autre instant ajoute une image clé ; des
+  losanges les montrent sur le clip.
 - **Rognage** : gauche, droite, haut, bas ; les bords rognés laissent voir la piste du dessous.
 - **Fond vert** : couleur de studio verte ou bleue, au choix, ou détectée automatiquement ; Tolérance, Douceur,
   Reflets.
 - **Mouvement** : zoom et panoramique progressifs jusqu’à la fin du clip, avec choix de l’accélération.
+- **Masque** : garder, flouter ou pixeliser une ellipse ou un rectangle (bord adouci, effet inversé), et « Suivre
+  l’objet » pour que la zone suive un visage ou une plaque dans tout le clip.
 - **Couleur** : température, nuance, luminosité, contraste, gamma, saturation, teinte.
+- **Étalonnage** : LUT `.cube` et courbes lumière, rouge, vert et bleu.
 - **Effets** : flou, netteté, vignettage, noir et blanc, sépia, miroirs.
-- **Audio** : volume, fondus, débruitage, niveau égal, graves, aigus, préréglage « Voix claire ».
+- **Audio** : volume, fondus, débruitage, niveau égal, graves, aigus, préréglage « Voix claire », sous-titres
+  automatiques.
 - **Titre** et **Annotation** (voir plus bas).
 
 Les nombres s’affichent avec une virgule (« 2,50 s ») ; cliquez sur une valeur pour la taper, avec ou sans unité
@@ -165,6 +187,9 @@ américaine, netteté, vignettage, flou, miroir. Chaque réglage reste modifiabl
 « Importer des sous-titres… » (onglet Titres) lit un fichier `.srt` ou `.vtt` (UTF-8 ou Windows-1252) ; chaque réplique
 devient un titre sur une piste « Sous-titres », modifiable comme les autres.
 
+« Sous-titres automatiques » (inspecteur, section Audio) reconnaît la voix du clip avec whisper, sur ce PC. Le modèle
+(environ 148 Mo) se télécharge une fois, après accord ; aucun son n’est envoyé.
+
 ### Annotations
 
 Formes à poser sur l’image : rectangle, ellipse, flèche, surbrillance ; taille, épaisseur, couleur du trait et du
@@ -182,7 +207,10 @@ Plein écran avec le microphone au choix ; l’enregistrement arrive directement
 
 - MP4 (H.264 et AAC), GIF ou MP3, en 4K, 1080p, 720p, 480p ou à la taille du projet, en qualité Rapide, Standard ou
   Haute.
-- Préréglages : YouTube 1080p, Web léger, Master 4K, Brouillon, GIF court, Podcast.
+- Préréglages : YouTube 1080p, TikTok · Reels · Shorts, Web léger, Master 4K, Brouillon, GIF court, Podcast. Un projet
+  horizontal passe en 1080 × 1920 en un clic.
+- Encodage par la carte graphique (NVIDIA NVENC, AMD AMF, Intel Quick Sync, Apple VideoToolbox) quand elle existe :
+  bien plus rapide. Si la carte refuse, l’export reprend seul sur le processeur.
 - Partie exportée : I et O pour le début et la fin, Maj+X pour tout exporter.
 - Volume normalisé : le son est mesuré puis ajusté d’un seul coup à −14 LUFS (crêtes sous −1,5 dB), le niveau
   conseillé par YouTube et les plateformes d’écoute.
@@ -234,18 +262,26 @@ Outils proposés à l’IA :
 | `import_media` | importe des fichiers ou des dossiers (séquences d’images comprises) et les place à la suite si demandé |
 | `add_clip` | place un média importé sur une piste |
 | `add_title` | ajoute un titre dans le style d’un préréglage (bulle de message, liste cochée…) |
-| `update_clip` | change des champs d’un clip : temps, position, échelle, rotation, opacité, fondus, vitesse, effets, rognage, fond vert, mouvement, audio, titre (boîte, étiquette, coches, halo, espacement, animation), forme |
+| `update_clip` | change des champs d’un clip : temps, position, échelle, rotation, opacité, fondus, vitesse et rampe, effets, rognage, fond vert, mouvement, masque, fusion, LUT, courbes, audio, titre (boîte, étiquette, coches, halo, espacement, animation), forme |
+| `set_keyframe` / `remove_keyframes` | poser une image clé (position, échelle, rotation, opacité, volume, courbe) ou les retirer |
+| `select_clips` | sélectionner un ou plusieurs clips dans la fenêtre |
+| `show_ui` | ouvrir un onglet de la bibliothèque ou une fenêtre (export, aide, nouveautés…) |
+| `screenshot_window` | capture de toute la fenêtre de Raccord, pour voir l’interface |
+| `record_window` | filmer la fenêtre de Raccord (démonstration, tutoriel) ; la vidéo arrive dans les médias |
+| `start_job` / `list_jobs` | lancer une stabilisation, un proxy, un suivi d’objet ou des sous-titres automatiques ; suivre les tâches |
+| `voice_over` | démarrer ou arrêter l’enregistrement d’une voix off |
+| `make_vertical` | passer le projet en 1080 × 1920 |
 | `move_clip` / `delete_clip` / `split_clip` | déplacer, supprimer (avec ou sans resserrage), scinder un clip ou toutes les pistes |
 | `set_transition` | transition d’un clip, ou de toutes les coupes |
 | `apply_effect` | préréglage d’effet |
-| `add_track` / `set_track` | ajouter une piste ; couper le son, masquer, verrouiller ou supprimer une piste |
+| `add_track` / `set_track` | ajouter une piste ; couper le son, masquer, verrouiller, régler le volume, la baisse automatique, ou supprimer une piste |
 | `add_shape` | ajouter une forme (rectangle, ellipse, flèche, surbrillance) |
 | `add_marker` / `seek` | marqueur, tête de lecture |
 | `set_format` | taille et cadence du projet |
 | `new_project` / `open_project` | projet vide, ou ouverture d’un fichier `.json` |
 | `undo` / `redo` | annuler / rétablir |
 | `save_project` | enregistre le projet (chemin absolu `.json`) |
-| `export_video` | lance un export MP4, GIF ou MP3 ; la progression se lit avec `get_project` |
+| `export_video` | lance un export MP4, GIF ou MP3 (carte graphique au choix) ; la progression se lit avec `get_project` |
 
 Les outils ajoutés dans une nouvelle version n’apparaissent dans l’application IA qu’après l’avoir relancée (ou
 reconnecté le serveur `raccord`).
@@ -284,6 +320,7 @@ Liste complète dans l’application : bouton « i » de la barre du haut ou F1.
 | Ctrl+I / Ctrl+E | importer / exporter |
 | Origine / Fin | début / fin |
 | Ctrl + molette | zoom de la timeline |
+| Ctrl+A · Ctrl+clic | sélectionner tous les clips · ajouter ou retirer un clip de la sélection |
 | F1 | aide des raccourcis |
 
 ## Réglages de base
@@ -311,7 +348,8 @@ absent ou une valeur invalide reprend la valeur par défaut. Le dossier `assets`
 
 - Sauvegarde automatique : `%LOCALAPPDATA%\Raccord\autosave.json` (Mac : `~/Library/Application Support/Raccord`).
 - Arrêts sur image : dossier `freeze` ; enregistrements d’écran : `enregistrements` ; séquences d’images converties :
-  `sequences` ; projets récents : `recents.json`.
+  `sequences` ; projets récents : `recents.json` ; proxies : `proxies` ; vidéos stabilisées : `stabilise` ; modèle de
+  reconnaissance de la voix : `modeles` ; langue de l’interface : `langue.txt`.
 - Les projets sont des fichiers `.json`. Les réglages apparus au fil des versions ont des valeurs par défaut : un ancien
   projet s’ouvre à l’identique.
 
@@ -329,7 +367,8 @@ Le logo se redessine avec `python installer/logo.py` ; `python installer/icons.p
 
 `raccord.exe --screenshot sortie.png [projet.json] [--at SECONDES] [--tab medias|transitions|effets|titres|annotations] [--select ID_CLIP] [--dialog export|record|toast|ffmpeg|recents|help|lien|palette|notes] [--size 1000x640] [--grid] [--scroll POINTS] [--play]`
 
-`--scroll` fait défiler l’inspecteur, pour voir ses dernières sections.
+`--scroll` fait défiler l’inspecteur, pour voir ses dernières sections. `RACCORD_LANG=en` (ou `fr`) choisit la langue
+de l’interface pour cette session.
 
 Variables d’environnement pour les tests : `RACCORD_SANS_ETAT=1` (ni sauvegarde automatique ni projets récents) et
 `RACCORD_LIEN_PORT=47899` (le lien IA utilise ce port seulement, pour ne jamais toucher la fenêtre de travail).

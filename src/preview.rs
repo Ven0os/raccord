@@ -6,7 +6,7 @@
 use crate::app::{Workers, frame_to_image, guard};
 use crate::compose::{self, Canvas, Pic};
 use crate::media::{Frame, VideoStream};
-use crate::model::{Clip, Media, MediaType, Project, Shape, Title, TrackKind, TransitionSpan};
+use crate::model::{BlendMode, Clip, Media, MediaType, Project, Shape, Title, TrackKind, TransitionSpan};
 use eframe::egui::{Color32, ColorImage, Context, Mesh, Pos2, Rect, TextureHandle, TextureId, TextureOptions, Ui, epaint, pos2, vec2};
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
@@ -156,7 +156,8 @@ pub fn src_time(p: &Project, c: &Clip, t: f64) -> f64 {
 }
 
 pub fn frame_key(p: &Project, c: &Clip, t: f64) -> FrameKey {
-    let mid = c.media_id.unwrap_or(0) ^ vf_hash(&clip_vf(p, c)).rotate_left(17);
+    let mut mid = c.media_id.unwrap_or(0) ^ vf_hash(&clip_vf(p, c)).rotate_left(17);
+    if let Some(m) = &c.mask { mid ^= vf_hash(&serde_json::to_string(m).unwrap_or_default()).rotate_left(29); }
     match c.media_id.and_then(|id| p.media(id)) {
         Some(m) if m.kind == MediaType::Video => (mid, (src_time(p, c, t) * p.fps as f64).round() as i64),
         _ => (mid, 0),
@@ -228,9 +229,9 @@ pub fn src_dims(p: &Project, c: &Clip, fw: u32, fh: u32) -> (f32, f32) {
 /// the clip, so A keeps its last pose in the second half of a transition window, as in the export.
 pub fn place(p: &Project, c: &Clip, t: f64, canvas: Rect, sw: f32, sh: f32) -> ([Pos2; 4], f32) {
     let tc = t.clamp(c.start, (c.end() - 1e-6).max(c.start));
-    let (s, x, y) = c.pose(tc);
-    let r = layer_rect(canvas, p.width as f32, p.height as f32, sw, sh, s, x, y);
-    (rotated_quad(r, c.rotation), (c.opacity * c.fade_factor(tc)).clamp(0.0, 1.0))
+    let q = c.pose_at(tc);
+    let r = layer_rect(canvas, p.width as f32, p.height as f32, sw, sh, q.scale, q.x, q.y);
+    (rotated_quad(r, q.rotation), (q.opacity * c.fade_factor(tc)).clamp(0.0, 1.0))
 }
 
 /* ---------------- direct manipulation ---------------- */
@@ -366,7 +367,7 @@ enum Res {
 
 struct Jobs { tx: Sender<Res>, rx: Receiver<Res>, slots: HashMap<u64, Arc<Slot>>, last: HashMap<u64, FrameKey> }
 
-struct Stream { vs: VideoStream, t0: f64, last: f64, n: u64, pending: Option<Frame>, vf: String }
+struct Stream { vs: VideoStream, src0: f64, sp: f64, last: f64, n: u64, pending: Option<Frame>, vf: String }
 
 /// Texture + geometry of a layer ready to draw.
 #[derive(Clone, Copy)]
@@ -391,6 +392,12 @@ pub struct Preview {
     /// Transition composites: (A, B) -> (inputs hash, texture).
     trans: HashMap<(u64, u64), (u64, TextureHandle)>,
     bufs: TransBufs,
+    /// Masked clips near the playhead: their mask is applied to each decoded picture.
+    masked: HashMap<u64, Clip>,
+    fps: f64,
+    /// Blend modes: everything up to the topmost blended layer, composited on the CPU
+    /// (inputs hash, texture, number of draw-list items it covers).
+    stack: Option<(u64, TextureHandle, usize)>,
 }
 
 impl Preview {
@@ -437,7 +444,13 @@ impl Preview {
         self.cpu.insert(clip, (key, self.cpu_ver, Arc::new(pic)));
     }
 
-    fn set_tex(&mut self, ctx: &Context, clip: u64, key: FrameKey, f: Frame) {
+    fn set_tex(&mut self, ctx: &Context, clip: u64, key: FrameKey, mut f: Frame) {
+        if let Some(c) = self.masked.get(&clip) {
+            if let Some(m) = &c.mask {
+                let tau = if key.1 == 0 && c.input == 0.0 { 0.0 } else { c.local_of_source(key.1 as f64 / self.fps.max(1.0)) };
+                crate::mask::apply(m, &mut f.rgba, f.width as usize, f.height as usize, tau);
+            }
+        }
         let img = frame_to_image(&f);
         match self.tex.get_mut(&clip) {
             // Update in place: the last frame stays visible until replaced.
@@ -492,11 +505,21 @@ impl Preview {
 
     /// Request what is missing for time `t`, pump playback streams, refresh transition composites.
     pub fn update(&mut self, ctx: &Context, p: &Project, t: f64, playing: bool, w: &mut Workers) {
+        self.fps = p.fps.max(1) as f64;
+        self.masked = p.tracks.iter().flat_map(|tr| &tr.clips)
+            .filter(|c| c.mask.is_some() && c.start < t + KEEP_AROUND && c.end() > t - KEEP_AROUND).map(|c| (c.id, c.clone())).collect();
         self.drain(ctx);
         // Clips of transition windows around the playhead keep a CPU copy of their picture.
         self.want_cpu = p.transitions().iter()
             .filter(|s| !p.tracks[s.track].hidden && s.center + s.half > t - 0.5 && s.center - s.half < t + 2.0)
             .flat_map(|s| [s.a, s.b]).collect();
+        // So do the layers under a blended one (and that one).
+        let list = draw_list(p, t);
+        if let Some(top) = blend_top(&list) {
+            for it in &list[..=top] {
+                match it { Item::Clip(c) => { self.want_cpu.insert(c.id); } Item::Span(s) => { self.want_cpu.insert(s.a); self.want_cpu.insert(s.b); } }
+            }
+        }
         let want = &self.want_cpu;
         self.cpu.retain(|id, _| want.contains(id));
         let layers: Vec<(usize, Clip)> = layers_at(p, t).into_iter().map(|(i, c)| (i, c.clone())).collect();
@@ -521,6 +544,7 @@ impl Preview {
                 continue;
             }
             let Some(m) = c.media_id.and_then(|id| p.media(id)) else { continue };
+            let m = &crate::media::preview_media(m);
             let key = frame_key(p, c, t);
             let vf = clip_vf(p, c);
             // Outside the media (transition window before B's source 0 / after A's media end) the
@@ -574,8 +598,58 @@ impl Preview {
         (h.finish(), complete)
     }
 
+    /// Composite of the layers up to the topmost blended one, recomputed when an input changed.
+    fn compose_stack(&mut self, ctx: &Context, p: &Project, t: f64) {
+        let list = draw_list(p, t);
+        let Some(top) = blend_top(&list) else { self.stack = None; return };
+        let (cw, ch) = title_size(p);
+        let (cw, ch) = (cw as usize, ch as usize);
+        let canvas = Rect::from_min_size(Pos2::ZERO, vec2(cw as f32, ch as f32));
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (cw, ch, top).hash(&mut h);
+        for it in &list[..=top] {
+            let ids: Vec<u64> = match it { Item::Clip(c) => vec![c.id], Item::Span(s) => { xfade_p(p, s, t).to_bits().hash(&mut h); vec![s.a, s.b] } };
+            for id in ids {
+                let Some(c) = p.tracks.iter().flat_map(|tr| &tr.clips).find(|c| c.id == id) else { continue };
+                (c.blend as u8).hash(&mut h);
+                if let Some((_, ver, f)) = self.cpu.get(&id) {
+                    ver.hash(&mut h);
+                    let (sw, sh) = src_dims(p, c, f.cv.w as u32, f.cv.h as u32);
+                    let (q, a) = place(p, c, t, canvas, sw, sh);
+                    for pt in q { (pt.x.to_bits(), pt.y.to_bits()).hash(&mut h); }
+                    a.to_bits().hash(&mut h);
+                } else { u64::MAX.hash(&mut h); }
+            }
+        }
+        let hk = h.finish();
+        if self.stack.as_ref().is_some_and(|s| s.0 == hk) { return; }
+        let mut cv = Canvas::filled(cw, ch, [0, 0, 0, 255]);
+        let pic = |id: u64| self.cpu.get(&id).map(|e| e.2.clone());
+        for it in &list[..=top] {
+            match it {
+                Item::Clip(c) => {
+                    let Some(f) = pic(c.id) else { continue };
+                    if c.blend == BlendMode::Normal { draw_clip(&mut cv, p, c, t, &f); continue; }
+                    let mut layer = Canvas::new(cw, ch);
+                    draw_clip(&mut layer, p, c, t, &f);
+                    blend_into(&mut cv, &layer, c.blend);
+                }
+                Item::Span(s) => {
+                    let tc = transition_canvas(p, s, t, cw, ch, |id| self.cpu.get(&id).map(|e| &*e.2));
+                    cv.over(&tc);
+                }
+            }
+        }
+        let img = ColorImage::from_rgba_premultiplied([cw, ch], cv.as_bytes());
+        match &mut self.stack {
+            Some(s) => { s.1.set(img, TextureOptions::LINEAR); s.0 = hk; s.2 = top + 1; }
+            None => { let tex = ctx.load_texture("blend_stack", img, TextureOptions::LINEAR); self.stack = Some((hk, tex, top + 1)); }
+        }
+    }
+
     /// Recomputes the composite of each active transition window when one of its inputs changed.
     fn compose(&mut self, ctx: &Context, p: &Project, t: f64) {
+        self.compose_stack(ctx, p, t);
         let spans = spans_at(p, t);
         self.trans.retain(|k, _| spans.iter().any(|s| (s.a, s.b) == *k));
         if spans.is_empty() { return; }
@@ -606,12 +680,15 @@ impl Preview {
         };
         if need_open {
             self.streams.remove(&c.id);
-            let (m2, st, sp, f, vf2) = (m.clone(), src_time(p, c, t), c.speed, p.fps, vf.clone());
+            // A speed ramp decodes the source at its own pace; frames are then picked by source time.
+            let sp = if c.ramped() { 1.0 } else { c.speed };
+            let (m2, st, f, vf2) = (m.clone(), src_time(p, c, t), p.fps, vf.clone());
             match guard(move || VideoStream::open(&m2, st, sp, f, PREVIEW_W, PREVIEW_H, &vf2)) {
-                Ok(vs) => { self.streams.insert(c.id, Stream { vs, t0: t, last: t, n: 0, pending: None, vf }); }
+                Ok(vs) => { self.streams.insert(c.id, Stream { vs, src0: st, sp, last: t, n: 0, pending: None, vf }); }
                 Err(_) => { self.stream_failed.insert(c.id); return; }
             }
         }
+        let want = src_time(p, c, t);
         let s = self.streams.get_mut(&c.id).unwrap();
         s.last = t;
         let mut latest = None;
@@ -620,7 +697,7 @@ impl Preview {
                 s.pending = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| s.vs.try_next())).ok().flatten();
             }
             if s.pending.is_none() { break; }
-            if s.t0 + s.n as f64 / fps <= t + 0.5 / fps {
+            if s.src0 + s.n as f64 * s.sp / fps <= want + 0.5 * s.sp / fps {
                 latest = s.pending.take();
                 s.n += 1;
             } else {
@@ -678,7 +755,17 @@ impl Preview {
         let painter = ui.painter().with_clip_rect(canvas);
         painter.rect_filled(canvas, 0.0, Color32::BLACK);
         let full = rect_poly(canvas);
-        for item in draw_list(p, t) {
+        let list = draw_list(p, t);
+        let mut skip = 0;
+        if let (Some(top), Some((_, tex, n))) = (blend_top(&list), &self.stack) {
+            if *n == top + 1 {
+                let mut mesh = Mesh::with_texture(tex.id());
+                mesh.add_rect_with_uv(canvas, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+                painter.add(mesh);
+                skip = *n;
+            }
+        }
+        for item in list.into_iter().skip(skip) {
             match item {
                 Item::Clip(c) => if let Some(l) = self.layer(p, c, t, canvas) { draw(&painter, &l, &full) },
                 Item::Span(s) => {
@@ -698,6 +785,30 @@ impl Preview {
         }
         canvas
     }
+}
+
+/// Index in `list` of the topmost clip drawn with a blend mode.
+fn blend_top(list: &[Item]) -> Option<usize> {
+    list.iter().rposition(|it| matches!(it, Item::Clip(c) if c.blend != BlendMode::Normal))
+}
+
+/// Mixes `layer` (premultiplied, transparent around the picture) into `base` with mode `m`: the
+/// colour is the mode's mix of both, laid over `base` through the layer's alpha (like the export).
+pub fn blend_into(base: &mut Canvas, layer: &Canvas, m: BlendMode) {
+    use rayon::prelude::*;
+    base.px.par_iter_mut().zip(layer.px.par_iter()).for_each(|(b, l)| {
+        let la = l[3] as u32;
+        if la == 0 { return; }
+        let lc = compose::unpremul(*l);
+        let bc = compose::unpremul(*b);
+        let mut out = [0u8; 4];
+        for i in 0..3 {
+            let mixed = m.mix(bc[i], lc[i]) as u32;
+            out[i] = ((bc[i] as u32 * (255 - la) + mixed * la + 127) / 255) as u8;
+        }
+        out[3] = (b[3] as u32 + la - (b[3] as u32 * la + 127) / 255).min(255) as u8;
+        *b = compose::premul(out);
+    });
 }
 
 /// Draw layer `l` clipped to the convex polygon `clip` (canvas coords).

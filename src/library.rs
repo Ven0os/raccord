@@ -13,7 +13,7 @@ pub enum Tab { #[default] Medias, Transitions, Effets, Titres, Annotations }
 impl Tab {
     pub const ALL: [Tab; 5] = [Tab::Medias, Tab::Transitions, Tab::Effets, Tab::Titres, Tab::Annotations];
     pub fn label(self) -> &'static str {
-        match self { Tab::Medias => "Médias", Tab::Transitions => "Transitions", Tab::Effets => "Effets", Tab::Titres => "Titres", Tab::Annotations => "Annotations" }
+        match self { Tab::Medias => crate::i18n::t("Médias", "Media"), Tab::Transitions => "Transitions", Tab::Effets => crate::i18n::t("Effets", "Effects"), Tab::Titres => crate::i18n::t("Titres", "Titles"), Tab::Annotations => "Annotations" }
     }
     fn icon(self) -> &'static str {
         match self { Tab::Medias => icon::VIDEO, Tab::Transitions => icon::TRANSITIONS, Tab::Effets => icon::EFFECTS, Tab::Titres => icon::TEXT, Tab::Annotations => icon::SHAPES }
@@ -21,7 +21,7 @@ impl Tab {
     /// Parses a `--tab` argument (case and accents ignored).
     pub fn parse(s: &str) -> Option<Tab> {
         let s = s.to_lowercase().replace('é', "e");
-        Tab::ALL.into_iter().find(|t| t.label().to_lowercase().replace('é', "e").starts_with(&s) && !s.is_empty())
+        Tab::ALL.into_iter().find(|t| (t.label().to_lowercase().replace('é', "e").starts_with(&s) || format!("{t:?}").to_lowercase().starts_with(&s)) && !s.is_empty())
     }
 }
 
@@ -51,32 +51,32 @@ pub struct TitlePreset { pub name: &'static str, pub title: Title, /// Vertical 
     pub y: f32 }
 
 pub fn title_presets() -> Vec<TitlePreset> {
-    let mut simple = Title::new("Titre");
+    let mut simple = Title::new(crate::i18n::t("Titre", "Title"));
     simple.font = "Segoe UI".into();
-    let mut outline = Title::new("Titre");
+    let mut outline = Title::new(crate::i18n::t("Titre", "Title"));
     outline.outline = 6.0;
     outline.font = "Impact".into();
-    let mut shadow = Title::new("Titre");
+    let mut shadow = Title::new(crate::i18n::t("Titre", "Title"));
     shadow.shadow = true;
-    let mut lower = Title::new("Prénom Nom\nFonction");
+    let mut lower = Title::new(crate::i18n::t("Prénom Nom\nFonction", "First Last\nJob title"));
     lower.size = 48.0;
     lower.background = [20, 22, 26, 200];
     lower.font = "Segoe UI".into();
-    let mut sub = Title::new("Sous-titre");
+    let mut sub = Title::new(crate::i18n::t("Sous-titre", "Subtitle"));
     sub.size = 44.0;
     sub.background = [0, 0, 0, 150];
-    let mut big = Title::new("GRAND TITRE");
+    let mut big = Title::new(crate::i18n::t("GRAND TITRE", "BIG TITLE"));
     big.size = 150.0;
     big.font = "Impact".into();
     big.color = [120, 214, 255, 255];
     big.outline = 4.0;
-    let mut quote = Title::new("« Une belle citation »\n— Auteur");
+    let mut quote = Title::new(crate::i18n::t("« Une belle citation »\n— Auteur", "« A fine quote »\n— Author"));
     quote.font = "Times New Roman".into();
     quote.italic = true;
     quote.size = 64.0;
     quote.align = TextAlign::Right;
     quote.shadow = true;
-    let mut bubble = Title::new("Ajoute un titre, un fondu et prépare l’export.");
+    let mut bubble = Title::new(crate::i18n::t("Ajoute un titre, un fondu et prépare l’export.", "Adds a title, a fade and gets the export ready."));
     bubble.font = "Segoe UI".into();
     bubble.size = 40.0;
     bubble.color = [235, 245, 255, 255];
@@ -85,10 +85,10 @@ pub fn title_presets() -> Vec<TitlePreset> {
     bubble.border_width = 3.0;
     bubble.radius = 26.0;
     bubble.align = TextAlign::Left;
-    bubble.label = "VOUS".into();
+    bubble.label = crate::i18n::t("VOUS", "YOU").into();
     bubble.bold = false;
     bubble.anim = Some(crate::model::TextAnim { kind: crate::model::AnimKind::Typewriter, start: 0.2, duration: 1.4, cursor: true, at: None });
-    let mut steps = Title::new("Étape un\nÉtape deux\nÉtape trois");
+    let mut steps = Title::new(crate::i18n::t("Étape un\nÉtape deux\nÉtape trois", "Step one\nStep two\nStep three"));
     steps.font = "Segoe UI".into();
     steps.size = 40.0;
     steps.color = [235, 245, 255, 255];
@@ -97,7 +97,7 @@ pub fn title_presets() -> Vec<TitlePreset> {
     steps.border_width = 3.0;
     steps.radius = 26.0;
     steps.align = TextAlign::Left;
-    steps.label = "IA".into();
+    steps.label = crate::i18n::t("IA", "AI").into();
     steps.label_color = [60, 215, 140, 255];
     steps.bullets = true;
     steps.anim = Some(crate::model::TextAnim { kind: crate::model::AnimKind::Lines, start: 0.2, duration: 0.35, cursor: false, at: None });
@@ -192,7 +192,7 @@ fn tab_strip(ui: &mut Ui, lib: &mut Library) {
         let on = t == lib.tab;
         let col = if on { theme::ACCENT_HI } else { theme::TEXT_DIM.lerp_to_gamma(Color32::WHITE, h) };
         ui.painter().text(r.center() - vec2(0.0, 7.0), Align2::CENTER_CENTER, t.icon(), theme::icon_font(16.0), col);
-        let label = if t == Tab::Annotations { "Formes" } else { t.label() };
+        let label = if t == Tab::Annotations { crate::i18n::t("Formes", "Shapes") } else { t.label() };
         ui.painter().text(r.center() + vec2(0.0, 12.0), Align2::CENTER_CENTER, label, FontId::proportional(10.5), if on { theme::TEXT } else { col });
     }
 }
@@ -262,25 +262,25 @@ fn filter_shown(lib: &Library, c: &Ctx) -> bool {
 
 fn media_toolbar(ui: &mut Ui, lib: &mut Library, c: &Ctx, out: &mut Vec<Action>) {
     ui.horizontal(|ui| {
-        if theme::button(ui, Some(icon::IMPORT), "Importer", true, true).on_hover_text("Importer des vidéos, sons ou images (Ctrl+I)").clicked() { out.push(Action::Import); }
-        let rec = theme::icon_button_ex(ui, icon::RECORD, if c.recording { "Enregistrement en cours" } else { "Enregistrer l’écran" }, 30.0, c.recording, true);
+        if theme::button(ui, Some(icon::IMPORT), crate::i18n::t("Importer", "Import"), true, true).on_hover_text(crate::i18n::t("Importer des vidéos, sons ou images (Ctrl+I)", "Import videos, sounds or images (Ctrl+I)")).clicked() { out.push(Action::Import); }
+        let rec = theme::icon_button_ex(ui, icon::RECORD, if c.recording { crate::i18n::t("Enregistrement en cours", "Recording") } else { crate::i18n::t("Enregistrer l’écran", "Record the screen") }, 30.0, c.recording, true);
         if rec.clicked() { out.push(Action::Record); }
     });
     let mut auto = c.auto_add;
-    if ui.checkbox(&mut auto, egui::RichText::new("Ajouter au montage à l’import").small()).on_hover_text("Chaque fichier importé est placé à la fin du montage, dans l’ordre choisi").changed() { out.push(Action::ToggleAutoAdd); }
+    if ui.checkbox(&mut auto, egui::RichText::new(crate::i18n::t("Ajouter au montage à l’import", "Add to the edit on import")).small()).on_hover_text(crate::i18n::t("Chaque fichier importé est placé à la fin du montage, dans l’ordre choisi", "Each imported file goes at the end of the edit, in the order chosen")).changed() { out.push(Action::ToggleAutoAdd); }
     if c.importing > 0 {
-        ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(12.0).color(theme::ACCENT)); ui.label(egui::RichText::new("Import en cours…").small().color(theme::TEXT_DIM)); });
+        ui.horizontal(|ui| { ui.add(egui::Spinner::new().size(12.0).color(theme::ACCENT)); ui.label(egui::RichText::new(crate::i18n::t("Import en cours…", "Importing…")).small().color(theme::TEXT_DIM)); });
     }
     if filter_shown(lib, c) {
         ui.add_space(theme::S1);
         ui.horizontal(|ui| {
             ui.label(egui::RichText::new(icon::SEARCH).font(theme::icon_font(13.0)).color(theme::TEXT_DIM));
             let clear_w = if lib.search.is_empty() { 0.0 } else { 26.0 };
-            ui.add(egui::TextEdit::singleline(&mut lib.search).hint_text("Rechercher un média").desired_width((ui.available_width() - clear_w).max(40.0)));
-            if !lib.search.is_empty() && theme::icon_button_ex(ui, icon::CLOSE, "Effacer la recherche", 22.0, false, true).clicked() { lib.search.clear(); }
+            ui.add(egui::TextEdit::singleline(&mut lib.search).hint_text(crate::i18n::t("Rechercher un média", "Search for a media")).desired_width((ui.available_width() - clear_w).max(40.0)));
+            if !lib.search.is_empty() && theme::icon_button_ex(ui, icon::CLOSE, crate::i18n::t("Effacer la recherche", "Clear the search"), 22.0, false, true).clicked() { lib.search.clear(); }
         });
         ui.add_space(2.0);
-        theme::segmented(ui, "media_kind", &mut lib.kind, &[(None, "Tout"), (Some(MediaType::Video), "Vidéos"), (Some(MediaType::Audio), "Sons"), (Some(MediaType::Image), "Images")]);
+        theme::segmented(ui, "media_kind", &mut lib.kind, &[(None, crate::i18n::t("Tout", "All")), (Some(MediaType::Video), crate::i18n::t("Vidéos", "Videos")), (Some(MediaType::Audio), crate::i18n::t("Sons", "Sounds")), (Some(MediaType::Image), crate::i18n::t("Images", "Pictures"))]);
     }
     ui.add_space(theme::S2);
 }
@@ -291,8 +291,8 @@ fn medias(ui: &mut Ui, lib: &mut Library, c: &Ctx, out: &mut Vec<Action>) {
         ui.vertical_centered(|ui| {
             ui.label(egui::RichText::new(icon::FOLDER).font(theme::icon_font(30.0)).color(theme::TEXT_FAINT));
             ui.add_space(6.0);
-            ui.label(egui::RichText::new("Aucun média").color(theme::TEXT_DIM));
-            ui.label(egui::RichText::new("Glissez des fichiers ici\nou cliquez sur « Importer »").small().color(theme::TEXT_FAINT));
+            ui.label(egui::RichText::new(crate::i18n::t("Aucun média", "No media")).color(theme::TEXT_DIM));
+            ui.label(egui::RichText::new(crate::i18n::t("Glissez des fichiers ici\nou cliquez sur « Importer »", "Drag files here\nor click « Import »")).small().color(theme::TEXT_FAINT));
         });
         return;
     }
@@ -300,12 +300,12 @@ fn medias(ui: &mut Ui, lib: &mut Library, c: &Ctx, out: &mut Vec<Action>) {
     let shown: Vec<&Media> = c.project.media.iter().filter(|m| !filtering || media_matches(m, &lib.search, lib.kind)).collect();
     if shown.len() < c.project.media.len() {
         ui.horizontal(|ui| {
-            ui.label(egui::RichText::new(format!("{} sur {}", shown.len(), c.project.media.len())).small().color(theme::TEXT_DIM));
-            if ui.small_button("Tout afficher").clicked() { lib.search.clear(); lib.kind = None; }
+            ui.label(egui::RichText::new(if crate::i18n::english() { format!("{} of {}", shown.len(), c.project.media.len()) } else { format!("{} sur {}", shown.len(), c.project.media.len()) }).small().color(theme::TEXT_DIM));
+            if ui.small_button(crate::i18n::t("Tout afficher", "Show all")).clicked() { lib.search.clear(); lib.kind = None; }
         });
         if shown.is_empty() {
             ui.add_space(20.0);
-            ui.vertical_centered(|ui| ui.label(egui::RichText::new("Aucun média ne correspond.").color(theme::TEXT_DIM)));
+            ui.vertical_centered(|ui| ui.label(egui::RichText::new(crate::i18n::t("Aucun média ne correspond.", "No media matches.")).color(theme::TEXT_DIM)));
             return;
         }
     }
@@ -324,7 +324,7 @@ fn medias(ui: &mut Ui, lib: &mut Library, c: &Ctx, out: &mut Vec<Action>) {
             let ic = match m.kind { MediaType::Audio => icon::MUSIC, MediaType::Image => icon::PHOTO, MediaType::Video => icon::VIDEO };
             ui.painter().text(th.center(), Align2::CENTER_CENTER, ic, theme::icon_font(18.0), if m.kind == MediaType::Audio { theme::ACCENT } else { theme::TEXT_FAINT });
         }
-        let kind = match m.kind { MediaType::Video => "Vidéo", MediaType::Audio => "Audio", MediaType::Image => "Image" };
+        let kind = match m.kind { MediaType::Video => crate::i18n::t("Vidéo", "Video"), MediaType::Audio => "Audio", MediaType::Image => crate::i18n::t("Image", "Picture") };
         let info = if m.kind == MediaType::Image { format!("{kind} · {} × {}", m.width, m.height) } else { format!("{kind} · {}", fmt_dur(m.duration)) };
         let tx = th.right() + 10.0;
         ui.painter().text(pos2(tx, rect.top() + 17.0), Align2::LEFT_CENTER, truncate(&m.name, rect.right() - tx - 62.0), theme::semibold(13.0), theme::TEXT);
@@ -332,19 +332,19 @@ fn medias(ui: &mut Ui, lib: &mut Library, c: &Ctx, out: &mut Vec<Action>) {
         // Remove button appears on hover.
         let br = Rect::from_center_size(pos2(rect.right() - 18.0, rect.center().y), vec2(24.0, 24.0));
         if h > 0.01 {
-            let rb = ui.interact(br, Id::new(("media_rm", m.id)), Sense::click()).on_hover_text("Supprimer le média");
+            let rb = ui.interact(br, Id::new(("media_rm", m.id)), Sense::click()).on_hover_text(crate::i18n::t("Supprimer le média", "Delete the media"));
             let bh = ui.ctx().animate_bool_with_time(rb.id, rb.hovered(), 0.1);
             ui.painter().rect_filled(br, CornerRadius::same(theme::R_SM), theme::DANGER.gamma_multiply(0.25 * bh));
             ui.painter().text(br.center(), Align2::CENTER_CENTER, icon::DELETE, theme::icon_font(13.0), theme::TEXT_DIM.lerp_to_gamma(theme::DANGER, bh).gamma_multiply(h));
             if rb.clicked() { out.push(Action::RemoveMedia(m.id)); }
             let ar = br.translate(vec2(-28.0, 0.0));
-            let ra = ui.interact(ar, Id::new(("media_add", m.id)), Sense::click()).on_hover_text("Insérer à la tête de lecture (la suite de la piste se décale)");
+            let ra = ui.interact(ar, Id::new(("media_add", m.id)), Sense::click()).on_hover_text(crate::i18n::t("Insérer à la tête de lecture (la suite de la piste se décale)", "Insert at the playhead (the rest of the track moves along)"));
             let ah = ui.ctx().animate_bool_with_time(ra.id, ra.hovered(), 0.1);
             ui.painter().rect_filled(ar, CornerRadius::same(theme::R_SM), theme::ACCENT.gamma_multiply(0.18 + 0.3 * ah));
             ui.painter().text(ar.center(), Align2::CENTER_CENTER, icon::ADD, theme::icon_font(13.0), theme::ACCENT_HI.gamma_multiply(h));
             if ra.clicked() { out.push(Action::InsertMedia(m.id)); }
         }
-        let r = r.on_hover_text("Glissez sur une piste · double-clic : à la fin du montage · + : à la tête de lecture");
+        let r = r.on_hover_text(crate::i18n::t("Glissez sur une piste · double-clic : à la fin du montage · + : à la tête de lecture", "Drag onto a track · double click: at the end of the edit · +: at the playhead"));
         if r.drag_started() { out.push(Action::Drag(DragPayload::Media(m.id))); }
         if r.double_clicked() { out.push(Action::AppendMedia(m.id)); }
         ui.add_space(2.0);
@@ -405,7 +405,7 @@ impl TransThumbs {
 }
 
 fn transitions(ui: &mut Ui, lib: &mut Library, c: &Ctx, out: &mut Vec<Action>) {
-    header(ui, "Transitions", "Glissez une transition sur la coupe entre deux clips qui se touchent. Survolez pour la voir jouer.");
+    header(ui, "Transitions", crate::i18n::t("Glissez une transition sur la coupe entre deux clips qui se touchent. Survolez pour la voir jouer.", "Drag a transition onto the cut between two touching clips. Hover to see it play."));
     let time = ui.input(|i| i.time);
     let mut any_hover = false;
     let sel = lib.transition;
@@ -421,7 +421,7 @@ fn transitions(ui: &mut Ui, lib: &mut Library, c: &Ctx, out: &mut Vec<Action>) {
             ui.painter().rect_stroke(r, CornerRadius::same(theme::R_SM), Stroke::new(1.0, theme::BORDER), StrokeKind::Inside);
         }, |k| sel == Some(k));
         for (r, k) in rs.into_iter().zip(kinds) {
-            let r = r.on_hover_text(format!("{} — glissez sur une coupe, double-cliquez pour l’appliquer au clip sélectionné", k.label()));
+            let r = r.on_hover_text(if crate::i18n::english() { format!("{} — drag onto a cut, double click to apply it to the selected clip", k.label()) } else { format!("{} — glissez sur une coupe, double-cliquez pour l’appliquer au clip sélectionné", k.label()) });
             if r.drag_started() { lib.transition = Some(k); out.push(Action::Drag(DragPayload::Transition(k))); }
             if r.clicked() { lib.transition = Some(k); }
             if r.double_clicked() { out.push(Action::ApplyTransition(k)); }
@@ -431,13 +431,13 @@ fn transitions(ui: &mut Ui, lib: &mut Library, c: &Ctx, out: &mut Vec<Action>) {
     ui.add_space(theme::S2);
     let can = c.selected_clip && lib.transition.is_some();
     ui.horizontal_wrapped(|ui| {
-        let b = theme::button(ui, Some(icon::TRANSITIONS), "Appliquer à la sélection", true, can)
-            .on_hover_text("Ajoute la transition choisie à la fin du clip sélectionné")
-            .on_disabled_hover_text("Choisissez une transition et sélectionnez un clip");
+        let b = theme::button(ui, Some(icon::TRANSITIONS), crate::i18n::t("Appliquer à la sélection", "Apply to the selection"), true, can)
+            .on_hover_text(crate::i18n::t("Ajoute la transition choisie à la fin du clip sélectionné", "Adds the chosen transition at the end of the selected clip"))
+            .on_disabled_hover_text(crate::i18n::t("Choisissez une transition et sélectionnez un clip", "Choose a transition and select a clip"));
         if b.clicked() { if let Some(k) = lib.transition { out.push(Action::ApplyTransition(k)); } }
-        let b = theme::button(ui, None, "Toutes les coupes", false, lib.transition.is_some())
-            .on_hover_text("Met la transition choisie sur chaque coupe des pistes vidéo non verrouillées")
-            .on_disabled_hover_text("Choisissez d’abord une transition");
+        let b = theme::button(ui, None, crate::i18n::t("Toutes les coupes", "Every cut"), false, lib.transition.is_some())
+            .on_hover_text(crate::i18n::t("Met la transition choisie sur chaque coupe des pistes vidéo non verrouillées", "Puts the chosen transition on every cut of the unlocked video tracks"))
+            .on_disabled_hover_text(crate::i18n::t("Choisissez d’abord une transition", "Choose a transition first"));
         if b.clicked() { if let Some(k) = lib.transition { out.push(Action::ApplyTransitionAll(k)); } }
     });
 }
@@ -506,7 +506,7 @@ fn paint_effect(p: &egui::Painter, r: Rect, preset: EffectPreset) {
 }
 
 fn effects(ui: &mut Ui, c: &Ctx, out: &mut Vec<Action>) {
-    header(ui, "Effets", if c.selected_clip { "Cliquez pour l’appliquer au clip sélectionné, ou glissez-le sur un clip." } else { "Glissez un effet sur un clip de la timeline." });
+    header(ui, crate::i18n::t("Effets", "Effects"), if c.selected_clip { crate::i18n::t("Cliquez pour l’appliquer au clip sélectionné, ou glissez-le sur un clip.", "Click to apply it to the selected clip, or drag it onto a clip.") } else { crate::i18n::t("Glissez un effet sur un clip de la timeline.", "Drag an effect onto a timeline clip.") });
     let rs = card_grid(ui, "fx", &EffectPreset::ALL, 52.0, |k| k.label().to_string(), |ui, r, k, _| {
         paint_effect(ui.painter(), r, k);
     }, |_| false);
@@ -546,13 +546,13 @@ fn paint_title(p: &egui::Painter, r: Rect, t: &Title, y: f32) {
 }
 
 fn titles(ui: &mut Ui, lib: &mut Library, out: &mut Vec<Action>) {
-    header(ui, "Titres", "Cliquez pour ajouter à la tête de lecture, ou glissez sur une piste vidéo.");
-    if theme::button(ui, Some(icon::IMPORT), "Importer des sous-titres…", false, true)
-        .on_hover_text("Fichier .srt ou .vtt : chaque réplique devient un titre sur une nouvelle piste").clicked() { out.push(Action::ImportSubtitles); }
+    header(ui, crate::i18n::t("Titres", "Titles"), crate::i18n::t("Cliquez pour ajouter à la tête de lecture, ou glissez sur une piste vidéo.", "Click to add at the playhead, or drag onto a video track."));
+    if theme::button(ui, Some(icon::IMPORT), crate::i18n::t("Importer des sous-titres…", "Import subtitles…"), false, true)
+        .on_hover_text(crate::i18n::t("Fichier .srt ou .vtt : chaque réplique devient un titre sur une nouvelle piste", ".srt or .vtt file: each line becomes a title on a new track")).clicked() { out.push(Action::ImportSubtitles); }
     ui.add_space(theme::S2);
     let presets = title_presets();
     let idx: Vec<usize> = (0..presets.len()).collect();
-    let rs = card_grid(ui, "ti", &idx, 52.0, |i| presets[i].name.to_string(), |ui, r, i, _| paint_title(ui.painter(), r, &presets[i].title, presets[i].y), |_| false);
+    let rs = card_grid(ui, "ti", &idx, 52.0, |i| crate::i18n::tr(presets[i].name).to_string(), |ui, r, i, _| paint_title(ui.painter(), r, &presets[i].title, presets[i].y), |_| false);
     for (r, i) in rs.iter().zip(idx) {
         if r.drag_started() { lib.title_preset = i; out.push(Action::Drag(DragPayload::Title)); }
         if r.clicked() { out.push(Action::AddTitle(i)); }
@@ -581,7 +581,7 @@ pub fn paint_shape(p: &egui::Painter, r: Rect, s: &Shape) {
 }
 
 fn shapes(ui: &mut Ui, out: &mut Vec<Action>) {
-    header(ui, "Annotations", "Formes pour attirer l’attention : cliquez ou glissez sur une piste vidéo.");
+    header(ui, "Annotations", crate::i18n::t("Formes pour attirer l’attention : cliquez ou glissez sur une piste vidéo.", "Shapes to draw attention: click or drag onto a video track."));
     let rs = card_grid(ui, "sh", &ShapeKind::ALL, 52.0, |k| k.label().to_string(), |ui, r, k, _| {
         ui.painter().rect_filled(r, CornerRadius::same(theme::R_SM), Color32::from_rgb(30, 42, 62));
         // Show a fake "content" line under the highlight so it reads as a highlighter.

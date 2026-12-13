@@ -148,6 +148,19 @@ impl App {
             return;
         }
         for (_, c) in std::mem::take(&mut self.ai_queue) {
+            if matches!(c.req, Request::Screenshot) {
+                if !self.ai_enabled { let _ = c.reply.send(Answer::Error(DISABLED.into())); continue; }
+                let reply = c.reply;
+                ctx.request_screenshot(move |img| {
+                    let [w, h] = img.size();
+                    let rgb: Vec<u8> = img.pixels().iter().flat_map(|p| [p.r(), p.g(), p.b()]).collect();
+                    let mut jpeg = vec![];
+                    let r = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 82).encode(&rgb, w as u32, h as u32, image::ExtendedColorType::Rgb8);
+                    let _ = reply.send(match r { Ok(()) => Answer::Image(jpeg, w as u32, h as u32), Err(e) => Answer::Error(format!("Capture impossible : {e}")) });
+                });
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+                continue;
+            }
             let a = self.answer(c.req);
             let _ = c.reply.send(a);
         }
@@ -160,6 +173,7 @@ impl App {
             Request::Project => Answer::Project(Box::new(self.project.clone()), self.time()),
             Request::AddMedia(list, timeline) => self.ai_step(move |app| app.ai_add_media(list, timeline)),
             Request::Tool(name, args) => self.ai_step(|app| app.ai_tool(&name, &args)),
+            Request::Screenshot => Answer::Error("Capture impossible.".into()),
         }
     }
 
@@ -253,7 +267,9 @@ impl App {
                 if let Some(v) = a.get("muted").and_then(Value::as_bool) { t.muted = v; }
                 if let Some(v) = a.get("hidden").and_then(Value::as_bool) { t.hidden = v; }
                 if let Some(v) = a.get("locked").and_then(Value::as_bool) { t.locked = v; }
-                let out = json!({ "track": name, "muted": t.muted, "hidden": t.hidden, "locked": t.locked });
+                if let Some(v) = a.get("volume").and_then(Value::as_f64) { if !v.is_finite() { return Err("volume : nombre attendu.".into()); } t.volume = v.clamp(0.0, 2.0) as f32; }
+                if let Some(v) = a.get("duck").and_then(Value::as_bool) { t.duck = v; }
+                let out = json!({ "track": name, "muted": t.muted, "hidden": t.hidden, "locked": t.locked, "volume": r3(t.volume as f64), "duck": t.duck });
                 self.mark();
                 Ok((format!("piste {name} réglée"), out))
             }
@@ -278,6 +294,106 @@ impl App {
                 self.selected = Some(id);
                 self.mark();
                 Ok((format!("forme {} ajoutée", kind.label()), self.placed(id)))
+            }
+            "set_keyframe" => self.ai_set_keyframe(a),
+            "remove_keyframes" => {
+                let (ti, ci, id) = self.ai_clip(a, "clip_id")?;
+                self.ai_editable(ti)?;
+                let eps = 0.5 / self.fps().max(1) as f64;
+                let c = &mut self.project.tracks[ti].clips[ci];
+                let n0 = c.keys.len();
+                match opt_time(a, "time")? {
+                    Some(t) => { let tl = t - c.start; c.keys.retain(|k| (k.t - tl).abs() > eps); }
+                    None => {
+                        let q = c.pose_at(self.playhead.clamp(c.start, c.end()));
+                        c.keys.clear();
+                        (c.scale, c.x, c.y, c.rotation, c.opacity, c.volume) = (q.scale, q.x, q.y, q.rotation, q.opacity, q.volume);
+                    }
+                }
+                let n = n0 - c.keys.len();
+                if n == 0 { return Err("Aucune image clé à cet instant.".into()); }
+                self.mark();
+                Ok((format!("{n} image(s) clé(s) retirée(s) du clip {id}"), json!({ "removed": n, "keys": self.project.tracks[ti].clips[ci].keys.len() })))
+            }
+            "select_clips" => {
+                let ids: Vec<u64> = a.get("clip_ids").and_then(Value::as_array).ok_or("clip_ids : liste attendue.")?.iter().filter_map(Value::as_u64).collect();
+                if let Some(bad) = ids.iter().find(|id| find_clip(&self.project, **id).is_none()) { return Err(format!("Clip {bad} introuvable.")); }
+                self.select_many(ids.clone());
+                Ok((String::new(), json!({ "selected": ids })))
+            }
+            "show_ui" => {
+                if let Some(t) = opt_str(a, "tab")? {
+                    self.library.tab = crate::library::Tab::ALL.into_iter().find(|x| format!("{x:?}") == t).ok_or("tab : Medias, Transitions, Effets, Titres ou Annotations.")?;
+                }
+                match opt_str(a, "dialog")? {
+                    None => {}
+                    Some("none") => { self.export = None; self.rec_panel = false; self.help_open = false; self.lien_open = false; self.notes_open = false; self.palette.open = false; }
+                    Some("export") => self.start_export(),
+                    Some("record") => self.open_recorder(),
+                    Some("help") => self.help_open = true,
+                    Some("lien") => self.lien_open = true,
+                    Some("notes") => self.notes_open = true,
+                    Some("palette") => self.palette.open = true,
+                    Some(d) => return Err(format!("dialog inconnu : {d}.")),
+                }
+                Ok((String::new(), json!({ "ok": true })))
+            }
+            "start_job" => {
+                let (_, ci, id) = self.ai_clip(a, "clip_id")?;
+                let _ = ci;
+                let job = opt_str(a, "job")?.ok_or("job manquant.")?;
+                let n = self.x.jobs.len();
+                match job {
+                    "stabilize" => self.start_stabilize(id),
+                    "proxy" => {
+                        let (ti, ci) = find_clip(&self.project, id).ok_or("Clip introuvable.")?;
+                        let mid = self.project.tracks[ti].clips[ci].media_id.ok_or("Ce clip n’a pas de média.")?;
+                        self.start_proxy(mid);
+                    }
+                    "track_mask" => {
+                        let (ti, ci) = find_clip(&self.project, id).ok_or("Clip introuvable.")?;
+                        if self.project.tracks[ti].clips[ci].mask.is_none() { return Err("Le clip n’a pas de masque : réglez d’abord mask avec update_clip.".into()); }
+                        self.start_tracking(id);
+                    }
+                    "auto_subtitles" => {
+                        if !crate::media::whisper_model().is_file() && !flag(a, "download_model") {
+                            return Err("Le modèle de reconnaissance vocale (148 Mo) n’est pas installé : demandez l’accord de l’utilisateur puis relancez avec download_model: true.".into());
+                        }
+                        self.start_subtitles(id, true);
+                    }
+                    j => return Err(format!("job inconnu : {j}.")),
+                }
+                if self.x.jobs.len() == n { return Err("La tâche n’a pas démarré (voir le message dans la fenêtre de Raccord).".into()); }
+                Ok((format!("tâche {job} lancée sur le clip {id}"), json!({ "started": job, "jobs": self.jobs_json() })))
+            }
+            "list_jobs" => Ok((String::new(), json!({ "jobs": self.jobs_json() }))),
+            "voice_over" => {
+                let start = opt_str(a, "action")? == Some("start");
+                if start == self.voice_recording() { return Err(if start { "La voix off s’enregistre déjà." } else { "Aucune voix off en cours." }.into()); }
+                self.toggle_voice();
+                if start && !self.voice_recording() { return Err("Le micro n’a pas pu démarrer.".into()); }
+                Ok((if start { "voix off démarrée".into() } else { "voix off ajoutée".into() }, json!({ "recording": self.voice_recording(), "selected": self.selected })))
+            }
+            "record_window" => {
+                let start = opt_str(a, "action")? == Some("start");
+                if start {
+                    if self.rec.is_some() { return Err("Un enregistrement de l’écran est déjà en cours.".into()); }
+                    let Some(win) = self.x.win else { return Err("Position de la fenêtre inconnue.".into()) };
+                    let opts = RecordOptions { region: Some(win), fps: 30, cursor: true, microphone: None };
+                    let saved = std::mem::replace(&mut self.rec_opts, opts);
+                    self.start_recording();
+                    self.rec_opts = saved;
+                    if self.rec.is_none() { return Err("L’enregistrement n’a pas démarré (voir le message dans la fenêtre).".into()); }
+                    Ok(("film de la fenêtre démarré".into(), json!({ "recording": true, "region": [win.0, win.1, win.2, win.3] })))
+                } else {
+                    if !self.rec.as_ref().is_some_and(|r| r.rec.is_some()) { return Err("Aucun enregistrement en cours.".into()); }
+                    self.stop_recording();
+                    Ok(("film arrêté : la vidéo arrive dans les médias".into(), json!({ "recording": false })))
+                }
+            }
+            "make_vertical" => {
+                self.to_vertical();
+                Ok(("projet vertical 1080 × 1920".into(), json!({ "width": self.project.width, "height": self.project.height })))
             }
             "new_project" => {
                 self.new_project();
@@ -502,6 +618,12 @@ impl App {
         if old.effects.key.is_none() && patch.get("effects").and_then(|e| e.get("key")).is_some_and(Value::is_object) {
             v["effects"]["key"] = serde_json::to_value(ChromaKey::default()).unwrap_or_default();
         }
+        if old.mask.is_none() && patch.get("mask").is_some_and(Value::is_object) {
+            v["mask"] = serde_json::to_value(crate::model::Mask::default()).unwrap_or_default();
+        }
+        if old.curves.is_none() && patch.get("curves").is_some_and(Value::is_object) {
+            v["curves"] = json!({ "master": [], "r": [], "g": [], "b": [] });
+        }
         if old.transition.is_none() && patch.get("transition").is_some_and(Value::is_object) {
             v["transition"] = json!({ "kind": "Fade", "duration": 1.0 });
         }
@@ -535,6 +657,39 @@ impl App {
         let spans = self.project.transitions();
         let (ti, ci) = find_clip(&self.project, id).unwrap_or((ti, ci));
         Ok((summary, clip_json(&self.project, &self.project.tracks[ti].clips[ci], &spans)))
+    }
+
+    fn ai_set_keyframe(&mut self, a: &Value) -> Result<(String, Value), String> {
+        let (ti, ci, id) = self.ai_clip(a, "clip_id")?;
+        self.ai_editable(ti)?;
+        let eps = 0.5 / self.fps().max(1) as f64;
+        let t = opt_time(a, "time")?.unwrap_or(self.time());
+        let c = &mut self.project.tracks[ti].clips[ci];
+        if t < c.start - eps || t > c.end() + eps { return Err(format!("time : le clip va de {} à {} s.", secs(c.start), secs(c.end()))); }
+        let tl = (t - c.start).clamp(0.0, c.duration());
+        let mut q = c.pose_at(c.start + tl);
+        for (k, v) in [("scale", &mut q.scale), ("x", &mut q.x), ("y", &mut q.y), ("rotation", &mut q.rotation), ("opacity", &mut q.opacity), ("volume", &mut q.volume)] {
+            if let Some(n) = opt_num(a, k)? { *v = n as f32; }
+        }
+        if c.keys.is_empty() && tl > eps {
+            // The first keyframe away from the start: the start keeps the clip's current values.
+            let b = c.base_pose();
+            c.set_key(0.0, b, eps);
+        }
+        c.set_key(tl, q, eps);
+        if let Some(e) = opt_str(a, "ease")? {
+            let e = match e { "Linear" => Ease::Linear, "In" => Ease::In, "Out" => Ease::Out, "InOut" => Ease::InOut, _ => return Err("ease : Linear, In, Out ou InOut.".into()) };
+            if let Some(i) = c.key_near(tl, eps) { c.keys[i].ease = e; }
+        }
+        sanitize(c, self.project.fps, None);
+        let keys: Vec<Value> = c.keys.iter().map(|k| json!({ "time": r3(c.start + k.t), "scale": r3(k.scale as f64), "x": r3(k.x as f64), "y": r3(k.y as f64), "rotation": r3(k.rotation as f64), "opacity": r3(k.opacity as f64), "volume": r3(k.volume as f64), "ease": format!("{:?}", k.ease) })).collect();
+        self.selected = Some(id);
+        self.mark();
+        Ok((format!("image clé à {} s sur le clip {id}", secs(t)), json!({ "clip_id": id, "keys": keys })))
+    }
+
+    fn jobs_json(&self) -> Value {
+        Value::Array(self.x.jobs.iter().filter(|j| !j.label.is_empty()).map(|j| json!({ "task": j.label, "progress": r3(j.progress.lock().map(|g| *g as f64).unwrap_or(0.0)) })).collect())
     }
 
     fn ai_move_clip(&mut self, a: &Value) -> Result<(String, Value), String> {
@@ -595,7 +750,7 @@ impl App {
     fn ai_transition(&mut self, a: &Value) -> Result<(String, Value), String> {
         let name = opt_str(a, "kind")?.ok_or("kind manquant.")?.trim();
         let kind = if name.eq_ignore_ascii_case("none") { None } else {
-            Some(TransitionKind::ALL.into_iter().find(|k| format!("{k:?}").eq_ignore_ascii_case(name) || folded(k.label()) == folded(name))
+            Some(TransitionKind::ALL.into_iter().find(|k| format!("{k:?}").eq_ignore_ascii_case(name) || [false, true].into_iter().any(|e| folded(crate::i18n::with(e, || k.label())) == folded(name)))
                 .ok_or_else(|| format!("Transition inconnue : {name}. Voir la liste des valeurs de kind."))?)
         };
         let dur = opt_num(a, "duration")?;
@@ -652,7 +807,7 @@ impl App {
         let (ti, ci, id) = self.ai_clip(a, "clip_id")?;
         self.ai_editable(ti)?;
         let name = opt_str(a, "preset")?.ok_or("preset manquant.")?.trim();
-        let preset = EffectPreset::ALL.into_iter().find(|p| format!("{p:?}").eq_ignore_ascii_case(name) || folded(p.label()) == folded(name))
+        let preset = EffectPreset::ALL.into_iter().find(|p| format!("{p:?}").eq_ignore_ascii_case(name) || [false, true].into_iter().any(|e| folded(crate::i18n::with(e, || p.label())) == folded(name)))
             .ok_or_else(|| format!("Effet inconnu : {name}."))?;
         let video = self.project.tracks[ti].kind == TrackKind::Video;
         let c = &mut self.project.tracks[ti].clips[ci];
@@ -740,7 +895,7 @@ impl App {
             if !(e - s > 0.05) { return Err(format!("Partie vide : start doit précéder end (le montage dure {} s).", secs(total))); }
             Some((s, e))
         };
-        let settings = ExportSettings { height, quality, format, range, loudness: flag(a, "loudness") };
+        let settings = ExportSettings { height, quality, format, range, loudness: flag(a, "loudness"), gpu: a.get("gpu").and_then(|v| v.as_bool()).unwrap_or(true) };
         self.pause();
         let p = self.project.clone();
         let job = guard(|| ExportJob::start(&p, &path, &settings))?;
@@ -850,7 +1005,7 @@ mod tests {
         let r = match app.answer(Request::Tool(tool.into(), args)) {
             Answer::Json(v) => Ok(v),
             Answer::Error(e) => Err(e),
-            Answer::Project(..) => panic!("projet inattendu"),
+            Answer::Project(..) | Answer::Image(..) => panic!("réponse inattendue"),
         };
         // The step is already in the history: the next frame must not open another one.
         assert!(!app.modified && app.snapshot.is_none(), "{tool}");
@@ -960,6 +1115,12 @@ mod tests {
         let tc = clip_of(&app, ti["clip_id"].as_u64().unwrap());
         assert!(tc.y > 0.0 && tc.title.as_ref().unwrap().content == "Bonjour");
         call(&mut app, "apply_effect", json!({ "clip_id": id1, "preset": "noir et blanc" })).unwrap();
+        // Names match in both languages, whatever the interface shows.
+        crate::i18n::with(true, || {
+            call(&mut app, "apply_effect", json!({ "clip_id": id1, "preset": "noir et blanc" })).unwrap();
+            call(&mut app, "apply_effect", json!({ "clip_id": id1, "preset": "Black and white" })).unwrap();
+        });
+        steps += 2;
         assert!(clip_of(&app, id1).effects.grayscale);
         call(&mut app, "set_format", json!({ "width": 1080, "height": 1920 })).unwrap();
         assert!(call(&mut app, "set_format", json!({ "width": 1081 })).is_err());
@@ -990,7 +1151,7 @@ mod tests {
         assert_eq!(app.project.media.len(), 2);
         // Every tool of the list reaches the window (pictures and imports run on the link thread).
         for n in tool_names() {
-            if matches!(n, "get_frame" | "import_media") { continue; }
+            if matches!(n, "get_frame" | "import_media" | "screenshot_window") { continue; }
             if let Err(e) = call(&mut app, n, json!({})) { assert!(!e.contains("inconnu"), "{n} : {e}"); }
         }
         // Switched off by the user: everything is refused.

@@ -1,6 +1,6 @@
 //! Export (MP4 / GIF / MP3) and still capture with ffmpeg. The same graph feeds playback audio.
 use crate::media::{ChildGuard, app_dir, command, fs as f};
-use crate::model::{Clip, Ease, MediaType, Project, TrackKind, TransitionKind};
+use crate::model::{BlendMode, Clip, Ease, MaskMode, MediaType, Pose, Project, TrackKind, TransitionKind};
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -15,7 +15,8 @@ fn speed_of(c: &Clip) -> f64 {
     if c.speed.is_finite() { c.speed.clamp(0.25, 4.0) } else { 1.0 }
 }
 fn dur_of(c: &Clip) -> f64 {
-    let d = (c.out - c.input) / speed_of(c);
+    let sp = if c.ramped() { c.mean_speed().clamp(0.1, 10.0) } else { speed_of(c) };
+    let d = (c.out - c.input) / sp;
     if d.is_finite() { d.max(0.0) } else { 0.0 }
 }
 pub(crate) fn timeline_end(p: &Project) -> f64 {
@@ -70,31 +71,58 @@ fn picture(p: &Project, overlays: &HashMap<u64, PathBuf>, c: &Clip) -> Result<Op
     match c.media_id {
         None => {
             if c.title.is_none() && c.shape.is_none() { return Ok(None); }
-            let path = overlays.get(&c.id).cloned().ok_or_else(|| format!("Image du titre manquante pour le clip {}.", c.id))?;
+            let path = overlays.get(&c.id).cloned().ok_or_else(|| if crate::i18n::english() { format!("Title picture missing for clip {}.", c.id) } else { format!("Image du titre manquante pour le clip {}.", c.id) })?;
             Ok(Some(Src::Overlay(path)))
         }
         Some(id) => {
-            let m = p.media(id).ok_or_else(|| format!("Média introuvable : {id}."))?;
+            let m = p.media(id).ok_or_else(|| if crate::i18n::english() { format!("Media not found: {id}.") } else { format!("Média introuvable : {id}.") })?;
             if m.kind == MediaType::Audio { return Ok(None); }
-            if !m.path.is_file() { return Err(format!("Fichier introuvable : {}", m.path.display())); }
+            if !m.path.is_file() { return Err(if crate::i18n::english() { format!("File not found: {}", m.path.display()) } else { format!("Fichier introuvable : {}", m.path.display()) }); }
             Ok(Some(Src::Media { path: m.path.clone(), image: m.kind == MediaType::Image, sw: m.width.max(1) as f64, sh: m.height.max(1) as f64,
                 dur: if m.duration > 0.0 { m.duration } else { f64::INFINITY } }))
         }
     }
 }
 
-/// Eased motion progress 0..1 as an ffmpeg expression of `t` (clip-local time = t + toff).
-fn ease_expr(c: &Clip, toff: f64) -> String {
-    let u = format!("clip((t+{})/{},0,1)", f(toff), f(dur_of(c).max(1e-6)));
-    match c.motion.map(|m| m.ease).unwrap_or_default() {
-        Ease::Linear => u,
+/// `e` applied to the progress expression `u` (0..1).
+fn ease_of(e: Ease, u: &str) -> String {
+    match e {
+        Ease::Linear => u.to_string(),
         Ease::In => format!("({u})*({u})"),
         Ease::Out => format!("(1-(1-{u})*(1-{u}))"),
         Ease::InOut => format!("({u})*({u})*(3-2*({u}))"),
     }
 }
+/// Eased motion progress 0..1 as an ffmpeg expression of `t` (clip-local time = t + toff).
+fn ease_expr(c: &Clip, toff: f64) -> String {
+    let u = format!("clip((t+{})/{},0,1)", f(toff), f(dur_of(c).max(1e-6)));
+    ease_of(c.motion.map(|m| m.ease).unwrap_or_default(), &u)
+}
+/// Keyframed value `val` along the clip as an ffmpeg expression of `var` (clip-local time = var + toff):
+/// the first value plus each step between two keyframes, eased. A flat sum, so long lists stay shallow.
+fn key_expr(c: &Clip, var: &str, toff: f64, val: impl Fn(&Pose) -> f64) -> String {
+    let k = &c.keys;
+    let mut s = f(val(&k[0].pose()));
+    for w in k.windows(2) {
+        let (a, b) = (&w[0], &w[1]);
+        let dv = val(&b.pose()) - val(&a.pose());
+        if dv.abs() < 1e-9 { continue; }
+        let u = format!("clip(({var}+{})/{},0,1)", f(toff - a.t), f((b.t - a.t).max(1e-6)));
+        s.push_str(&format!("+({})*{}", f(dv), ease_of(a.ease, &u)));
+    }
+    s
+}
+/// Value of `val` when it does not change along the clip (keyframes: the first one).
+fn cval(c: &Clip, val: impl Fn(&Pose) -> f32) -> f32 {
+    match c.keys.first() { Some(k) => val(&k.pose()), None => val(&c.base_pose()) }
+}
 /// Overlay x/y (centered on the clip pose; `k` = output px per project px).
 fn pos_expr(c: &Clip, toff: f64, k: f64) -> (String, String) {
+    if !c.keys.is_empty() {
+        let ex = key_expr(c, "t", toff, |p| p.x as f64 * k);
+        let ey = key_expr(c, "t", toff, |p| p.y as f64 * k);
+        return (format!("'(W-w)/2+{ex}'"), format!("'(H-h)/2+{ey}'"));
+    }
     match c.motion {
         None => (format!("(W-w)/2+{}", f(c.x as f64 * k)), format!("(H-h)/2+{}", f(c.y as f64 * k))),
         Some(m) => {
@@ -105,7 +133,7 @@ fn pos_expr(c: &Clip, toff: f64, k: f64) -> (String, String) {
     }
 }
 
-struct Ctx { args: Vec<String>, filters: Vec<String>, n_in: usize, n_lbl: usize, wf: f64, hf: f64, k: f64, fps: f64 }
+struct Ctx { args: Vec<String>, filters: Vec<String>, n_in: usize, n_lbl: usize, wf: f64, hf: f64, k: f64, fps: f64, masks: HashMap<u64, PathBuf> }
 impl Ctx {
     fn input(&mut self, a: Vec<String>, path: &Path) -> usize {
         self.args.extend(a);
@@ -133,6 +161,59 @@ impl Ctx {
         ch.push(format!("fps={}", f(self.fps)));
         ch.push(format!("tpad=start_duration={}:stop_duration={}:start_mode=clone:stop_mode=clone", f(pad_start), f(pad_stop)));
         (ch, lead)
+    }
+
+    /// Speed-ramped clip over timeline [a, b]: like `source_part`, with each frame placed where the ramp
+    /// shows it (the inverse of the clip's source mapping, as a setpts expression).
+    fn ramp_part(&mut self, c: &Clip, path: &Path, dur: f64, a: f64, b: f64) -> (Vec<String>, f64) {
+        let (ta, tb) = (a - c.start, b - c.start);
+        let (s_a, s_b) = (c.source_time(a), c.source_time(b));
+        let mut ca = s_a.max(0.0);
+        let mut cb = s_b.min(dur);
+        if cb - ca < 0.1 { if ca > 0.0 { ca = (cb - 0.1).max(0.0); } else { cb = (ca + 0.1).min(dur); } }
+        let o = c.local_of_source(ca) - ta;
+        let (s0, s1, d) = (c.speed, c.end_speed(), c.duration());
+        let total = c.out - c.input;
+        let kk = (s1 - s0) / d.max(1e-9);
+        let sv = format!("({}+(PTS-STARTPTS)*TB)", f(ca - c.input));
+        let inv = format!("if(lt({sv},0),{sv}/{s0},if(gt({sv},{tot}),{d}+({sv}-{tot})/{s1},(-{s0}+sqrt({s0}*{s0}+2*{kk}*{sv}))/{kk}))",
+            s0 = f(s0), s1 = f(s1), tot = f(total), d = f(d), kk = f(kk));
+        let base = c.local_of_source(ca);
+        let i = self.input(vec!["-ss".into(), f(ca), "-t".into(), f((cb - ca).max(0.04))], path);
+        let pad_stop = (tb - c.local_of_source(cb)).max(0.0) + 0.5;
+        (vec![
+            format!("[{i}:v]setpts='({inv}-{})/TB'", f(base)),
+            format!("fps={}", f(self.fps)),
+            format!("tpad=start_duration={}:stop_duration={}:start_mode=clone:stop_mode=clone", f(o.max(0.0)), f(pad_stop)),
+        ], (-o).max(0.0))
+    }
+
+    /// Mask of clip `c` over timeline [a, b] applied to the picture (`fw` wide, as fitted): the
+    /// coverage pictures come from `render_overlays` (one, or one per frame for a tracked mask).
+    fn mask_chain(&mut self, c: &Clip, a: f64, len: f64, fw: u32) -> Option<String> {
+        let m = c.mask.as_ref()?;
+        let path = self.masks.get(&c.id)?.clone();
+        let fps = self.fps;
+        let j = if path.is_dir() {
+            let first = ((a - c.start) * fps).round().max(0.0) as i64;
+            self.input(vec!["-framerate".into(), f(fps), "-start_number".into(), first.to_string()], &path.join("%05d.png"))
+        } else {
+            self.input(vec!["-loop".into(), "1".into(), "-framerate".into(), f(fps), "-t".into(), f(len + 1.0)], &path)
+        };
+        let t = self.label("mk");
+        let mk = format!("[{j}:v]format=gray,setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={}[{t}m]", f(len + 1.0));
+        Some(match m.mode {
+            MaskMode::Keep => format!("format=rgba,split[{t}a][{t}b];[{t}b]alphaextract[{t}c];{mk};[{t}c][{t}m]blend=all_mode=multiply:shortest=1[{t}d];[{t}a][{t}d]alphamerge"),
+            MaskMode::Blur | MaskMode::Pixelate => {
+                let fx = if m.mode == MaskMode::Blur {
+                    format!("gblur=sigma={}", f(crate::mask::sigma(m.amount, fw as usize) as f64))
+                } else {
+                    let n = crate::mask::block(m.amount, fw as usize);
+                    format!("pixelize=w={n}:h={n}:m=avg")
+                };
+                format!("format=rgba,split[{t}a][{t}b];[{t}b]{fx},format=rgba[{t}e];{mk};[{t}e][{t}m]alphamerge[{t}f];[{t}a][{t}f]overlay=shortest=1:format=auto")
+            }
+        })
     }
 
     /// Reversed clip over timeline [a, b], already fitted to `fw x fh`. Read in pieces of about 5 s, each
@@ -169,9 +250,9 @@ impl Ctx {
         let fps = self.fps;
         let mut ch: Vec<String> = vec![];
         // Fit (contain) at the largest scale the clip reaches; motion scales down from there.
-        let s0 = (c.scale as f64).max(0.01);
-        let s1 = c.motion.map(|m| (m.end_scale as f64).max(0.01)).unwrap_or(s0);
-        let smax = s0.max(s1);
+        let s0 = (cval(c, |p| p.scale) as f64).max(0.01);
+        let s1 = if c.keys.is_empty() { c.motion.map(|m| (m.end_scale as f64).max(0.01)).unwrap_or(s0) } else { s0 };
+        let smax = s0.max(s1).max(c.pose_max(|p| p.scale) as f64);
         let (wf, hf) = (self.wf, self.hf);
         let fit_dims = |sw: f64, sh: f64| { let fit = (wf / sw).min(hf / sh) * smax; (even(sw * fit), even(sh * fit)) };
         let mut prescaled = false;
@@ -199,6 +280,11 @@ impl Ctx {
                 prescaled = true;
                 (*sw, *sh, false, true, 0.0)
             }
+            Src::Media { path, image: false, sw, sh, dur } if c.ramped() => {
+                let (parts, lead) = self.ramp_part(c, path, *dur, a, b);
+                ch = parts;
+                (*sw, *sh, false, true, lead)
+            }
             Src::Media { path, image: false, sw, sh, dur } => {
                 let sp = speed_of(c);
                 let cin = c.input.max(0.0);
@@ -222,6 +308,7 @@ impl Ctx {
                 let tag = self.label("fx");
                 ch.push(if is_media_image || needs_alpha(&fx) { alpha_safe(&fx, &tag, is_media_image) } else { fx });
             }
+            if let Some(mc) = self.mask_chain(c, a, len, fit_dims(sw, sh).0) { ch.push(mc); }
         }
         ch.push("format=yuva420p".into());
         let dur = dur_of(c);
@@ -237,14 +324,43 @@ impl Ctx {
             if st >= 0.0 { if st < len { ch.push(format!("fade=t=out:st={}:d={}:alpha=1", f(st), f(fo))); } }
             else if st + fo > 0.0 { ch.push(format!("fade=t=out:st=0:d={}:alpha=1", f(st + fo))); }
         }
-        let opacity = (c.opacity as f64).clamp(0.0, 1.0);
-        if opacity < 1.0 { ch.push(format!("colorchannelmixer=aa={}", f(opacity))); }
-        let rot = c.rotation as f64;
-        if rot.is_finite() && rot.rem_euclid(360.0).min(360.0 - rot.rem_euclid(360.0)) > 0.01 {
-            let r = f(rot.to_radians());
-            ch.push(format!("rotate=a={r}:ow='ceil(rotw({r})/2)*2':oh='ceil(roth({r})/2)*2':c=none"));
+        let toff = a - c.start;
+        if c.animates(|p| p.opacity) {
+            // One alpha factor per frame, sent to colorchannelmixer: far faster than a per-pixel geq.
+            static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let name = format!("colorchannelmixer@op{}", N.fetch_add(1, std::sync::atomic::Ordering::Relaxed));
+            let (mut cmds, mut last) = (vec![], -1.0f64);
+            let frames = (len * fps).ceil().max(1.0) as i64;
+            for k in 0..=frames {
+                let tt = k as f64 / fps;
+                let v = (c.pose_at(c.start + toff + tt).opacity.clamp(0.0, 1.0) as f64 * 1000.0).round() / 1000.0;
+                if v != last { cmds.push(format!("{} {name} aa {}", f(tt), f(v))); last = v; }
+            }
+            ch.push(format!("sendcmd=c='{}'", cmds.join(";")));
+            ch.push(format!("{name}=aa={}", f(c.pose_at(c.start + toff).opacity.clamp(0.0, 1.0) as f64)));
+        } else {
+            let opacity = (cval(c, |p| p.opacity) as f64).clamp(0.0, 1.0);
+            if opacity < 1.0 { ch.push(format!("colorchannelmixer=aa={}", f(opacity))); }
         }
-        if let Some(m) = c.motion {
+        if c.animates(|p| p.rotation) {
+            let e = key_expr(c, "t", toff, |p| (p.rotation as f64).to_radians());
+            ch.push(format!("rotate=a='{e}':ow='ceil(hypot(iw,ih)/2)*2':oh='ceil(hypot(iw,ih)/2)*2':c=black@0"));
+        } else {
+            let rot = cval(c, |p| p.rotation) as f64;
+            if rot.is_finite() && rot.rem_euclid(360.0).min(360.0 - rot.rem_euclid(360.0)) > 0.01 {
+                let r = f(rot.to_radians());
+                ch.push(format!("rotate=a={r}:ow='ceil(rotw({r})/2)*2':oh='ceil(roth({r})/2)*2':c=none"));
+            }
+        }
+        if !c.keys.is_empty() {
+            if c.animates(|p| p.scale) {
+                let kk = format!("(({})/{})", key_expr(c, "t", toff, |p| (p.scale as f64).max(0.01)), f(smax));
+                ch.push(format!("scale=w='max(2,trunc(iw*{kk}/2)*2)':h='max(2,trunc(ih*{kk}/2)*2)':eval=frame"));
+            } else if (s0 / smax - 1.0).abs() > 1e-6 {
+                let k0 = s0 / smax;
+                ch.push(format!("scale=w='max(2,trunc(iw*{}/2)*2)':h='max(2,trunc(ih*{}/2)*2)'", f(k0), f(k0)));
+            }
+        } else if let Some(m) = c.motion {
             let k0 = s0 / smax;
             let k1 = (m.end_scale as f64).max(0.01) / smax;
             if (k0 - k1).abs() > 1e-6 {
@@ -268,7 +384,7 @@ const RUN_MIN: usize = 16;
 fn plain_overlay(c: &Clip, overlays: &HashMap<u64, PathBuf>) -> bool {
     c.media_id.is_none() && (c.title.is_some() || c.shape.is_some()) && overlays.contains_key(&c.id) && c.motion.is_none()
         && c.rotation.rem_euclid(360.0).min(360.0 - c.rotation.rem_euclid(360.0)) <= 0.01
-        && c.opacity >= 1.0 && c.fade_in <= 0.0 && c.fade_out <= 0.0
+        && c.opacity >= 1.0 && c.fade_in <= 0.0 && c.fade_out <= 0.0 && c.keys.is_empty() && c.blend == BlendMode::Normal
 }
 
 /// Length of the run of plain overlays at the head of `items` sharing the same scale and position.
@@ -300,10 +416,10 @@ impl Ctx {
     /// One input (ffconcat slideshow) for a run of plain overlays. Returns (label, x, y, ga, gb).
     fn title_run(&mut self, run: &[(&Clip, f64, f64)], overlays: &HashMap<u64, PathBuf>, from: f64, k: f64, w: u32, h: u32) -> Result<(String, String, String, f64, f64), String> {
         let first = run[0].0;
-        let dir = overlays.get(&first.id).and_then(|p| p.parent()).map(Path::to_path_buf).ok_or("Dossier des titres introuvable.")?;
+        let dir = overlays.get(&first.id).and_then(|p| p.parent()).map(Path::to_path_buf).ok_or(crate::i18n::t("Dossier des titres introuvable.", "Titles folder not found."))?;
         let blank = dir.join("blank.png");
         if !blank.is_file() {
-            image::RgbaImage::new(w.max(2), h.max(2)).save(&blank).map_err(|e| format!("Impossible d'écrire le titre : {e}"))?;
+            image::RgbaImage::new(w.max(2), h.max(2)).save(&blank).map_err(|e| if crate::i18n::english() { format!("Cannot write the title: {e}") } else { format!("Impossible d'écrire le titre : {e}") })?;
         }
         let entries: Vec<(String, f64, f64)> = run.iter().map(|(c, a, b)| {
             let name = overlays[&c.id].file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
@@ -311,7 +427,7 @@ impl Ctx {
         }).collect();
         let tag = self.label("run");
         let script = dir.join(format!("{tag}.ffconcat"));
-        std::fs::write(&script, concat_script(&entries, "blank.png")).map_err(|e| format!("Impossible d'écrire le titre : {e}"))?;
+        std::fs::write(&script, concat_script(&entries, "blank.png")).map_err(|e| if crate::i18n::english() { format!("Cannot write the title: {e}") } else { format!("Impossible d'écrire le titre : {e}") })?;
         let (a0, b1) = (run[0].1, run[run.len() - 1].2);
         let i = self.input(vec!["-f".into(), "concat".into(), "-safe".into(), "0".into()], &script);
         let s = (first.scale as f64).max(0.01);
@@ -333,9 +449,10 @@ pub(crate) fn build(p: &Project, overlays: &HashMap<u64, PathBuf>, from: f64, o:
     let from = from.max(0.0);
     let mut d = total - from;
     if let Some(m) = o.max_dur { d = d.min(m); }
-    if !(d > 0.0) { return Err("La timeline est vide.".into()); }
+    if !(d > 0.0) { return Err(crate::i18n::t("La timeline est vide.", "The timeline is empty.").into()); }
     let k = hf / (p.height.max(1) as f64);
-    let mut cx = Ctx { args: vec![], filters: vec![], n_in: 0, n_lbl: 0, wf, hf, k, fps };
+    let masks = overlays.iter().filter(|(id, _)| **id & MASK_BIT != 0).map(|(id, p)| (*id & !MASK_BIT, p.clone())).collect();
+    let mut cx = Ctx { args: vec![], filters: vec![], n_in: 0, n_lbl: 0, wf, hf, k, fps, masks };
     let spans = p.transitions();
     let mut vout = None;
     if o.video {
@@ -392,7 +509,21 @@ pub(crate) fn build(p: &Project, overlays: &HashMap<u64, PathBuf>, from: f64, o:
                 let sh = cx.label("sh");
                 cx.filters.push(format!("[{seg}]setpts=PTS+{}/TB[{sh}]", f(ga)));
                 let next = cx.label("base");
-                cx.filters.push(format!("[{base}][{sh}]overlay=x={x}:y={y}:eof_action=pass:enable='between(t,{},{})'[{next}]", f(ga), f(gb)));
+                if clip.blend != BlendMode::Normal {
+                    // The layer alone on a transparent frame, mixed with the picture below by the blend
+                    // mode, then laid over it through its own alpha.
+                    let (can, b1, b2, l1, l2, la, bl, lc, bm) = (cx.label("bc"), cx.label("bb"), cx.label("bb"), cx.label("bl"), cx.label("bl"), cx.label("ba"), cx.label("bx"), cx.label("bl"), cx.label("bm"));
+                    cx.filters.push(format!("color=c=black@0:s={w_}x{h_}:r={}:d={},format=yuva420p[{can}]", f(fps), f(d)));
+                    cx.filters.push(format!("[{can}][{sh}]overlay=x={x}:y={y}:eof_action=pass:format=yuv420:enable='between(t,{},{})',format=gbrap,split[{l1}][{l2}]", f(ga), f(gb)));
+                    cx.filters.push(format!("[{base}]format=gbrp,split[{b1}][{b2}]"));
+                    cx.filters.push(format!("[{l2}]alphaextract[{la}]"));
+                    cx.filters.push(format!("[{l1}]format=gbrp[{lc}]"));
+                    cx.filters.push(format!("[{b1}][{lc}]blend=all_mode={}[{bl}]", clip.blend.ffmpeg()));
+                    cx.filters.push(format!("[{bl}][{la}]alphamerge[{bm}]"));
+                    cx.filters.push(format!("[{b2}][{bm}]overlay=format=auto,format=yuv420p[{next}]"));
+                } else {
+                    cx.filters.push(format!("[{base}][{sh}]overlay=x={x}:y={y}:eof_action=pass:enable='between(t,{},{})'[{next}]", f(ga), f(gb)));
+                }
                 base = next;
             }
             for (s, a, sa, b, sb) in &tspans {
@@ -449,17 +580,23 @@ pub(crate) fn build(p: &Project, overlays: &HashMap<u64, PathBuf>, from: f64, o:
     if o.audio {
         let mut audio = vec!["[abase]".to_string()];
         cx.filters.push(format!("anullsrc=r=48000:cl=stereo,atrim=0:{}[abase]", f(d)));
+        // One bus per track (its clips at the track's level); ducked buses go down under the others.
+        let mut buses: Vec<(String, bool)> = vec![];
         for track in &p.tracks {
             if track.muted { continue; }
+            let tvol = if track.volume.is_finite() { track.volume.clamp(0.0, 4.0) as f64 } else { 1.0 };
+            if tvol <= 0.0 { continue; }
+            let first_clip = audio.len();
             let is_video_track = track.kind == TrackKind::Video;
             for clip in &track.clips {
                 let dur = dur_of(clip);
                 if !(dur > 0.0) { continue; }
                 let Some(mid) = clip.media_id else { continue };
-                let m = p.media(mid).ok_or_else(|| format!("Média introuvable : {mid}."))?;
-                let volume = if clip.volume.is_finite() { clip.volume.max(0.0) as f64 } else { 1.0 };
-                if !(volume > 0.0 && m.has_audio && m.kind != MediaType::Image && (!is_video_track || m.kind == MediaType::Video)) { continue; }
-                if !m.path.is_file() { return Err(format!("Fichier introuvable : {}", m.path.display())); }
+                let m = p.media(mid).ok_or_else(|| if crate::i18n::english() { format!("Media not found: {mid}.") } else { format!("Média introuvable : {mid}.") })?;
+                let volume = if clip.volume.is_finite() { cval(clip, |p| p.volume).max(0.0) as f64 } else { 1.0 };
+                let vol_keyed = clip.animates(|p| p.volume);
+                if !((volume > 0.0 || vol_keyed) && m.has_audio && m.kind != MediaType::Image && (!is_video_track || m.kind == MediaType::Video)) { continue; }
+                if !m.path.is_file() { return Err(if crate::i18n::english() { format!("File not found: {}", m.path.display()) } else { format!("Fichier introuvable : {}", m.path.display()) }); }
                 let head = spans.iter().find(|s| s.b == clip.id).map(|s| s.half).unwrap_or(0.0);
                 let tail = spans.iter().find(|s| s.a == clip.id).map(|s| s.half).unwrap_or(0.0);
                 let start = clip.start.max(0.0);
@@ -472,8 +609,13 @@ pub(crate) fn build(p: &Project, overlays: &HashMap<u64, PathBuf>, from: f64, o:
                 // Reversed: source at ext-local l is rv - l * sp.
                 let rev = clip.reverse;
                 let rv = clip.out + head * sp;
+                let ramp = clip.ramped() && !rev;
+                // Source at ext-local l of a ramped clip.
+                let rsrc = |l: f64| clip.input + clip.source_offset(l - head);
                 // Source available over ext-local [la, lb] (timeline seconds from ea).
-                let (la, lb) = if rev {
+                let (la, lb) = if ramp {
+                    ((head + clip.local_of_offset(-clip.input)).max(0.0), elen.min(head + clip.local_of_offset(mdur - clip.input)))
+                } else if rev {
                     (((rv - mdur) / sp).max(0.0), (rv / sp).min(elen))
                 } else {
                     ((0.0f64.max(s0) - s0) / sp, ((mdur.min(s0 + elen * sp)) - s0) / sp)
@@ -492,18 +634,37 @@ pub(crate) fn build(p: &Project, overlays: &HashMap<u64, PathBuf>, from: f64, o:
                 for &(fs_, fd, _) in &fades { if fs_ < l0 && l0 < fs_ + fd { l0 = l0.min(fs_); } }
                 let l0 = l0.max(la);
                 if lb - l0 <= 0.01 { continue; }
-                let ss = if rev { rv - lb * sp } else { s0 + l0 * sp };
-                let i = cx.input(vec!["-ss".into(), f(ss), "-t".into(), f((lb - l0) * sp)], &m.path);
+                let ss = if ramp { rsrc(l0).max(0.0) } else if rev { rv - lb * sp } else { s0 + l0 * sp };
+                let slen = if ramp { (rsrc(lb) - ss).max(0.04) } else { (lb - l0) * sp };
+                let i = cx.input(vec!["-ss".into(), f(ss), "-t".into(), f(slen)], &m.path);
                 let mut c = vec![];
                 c.push("asetpts=PTS-STARTPTS".to_string());
                 c.push("aformat=sample_rates=48000:channel_layouts=stereo".into());
                 if rev { c.push("areverse".into()); c.push("asetpts=PTS-STARTPTS".into()); }
-                if (sp - 1.0).abs() > 1e-9 { c.extend(atempo_chain(sp)); }
+                if ramp {
+                    // Pieces of about half a second, each at its own tempo, joined again.
+                    let n = (((lb - l0) / 0.5).ceil() as usize).clamp(1, 64);
+                    let at = |i: usize| l0 + (lb - l0) * i as f64 / n as f64;
+                    let tag = cx.label("rp");
+                    let mut g = format!("asplit={n}{}", (0..n).map(|i| format!("[{tag}p{i}]")).collect::<String>());
+                    for i in 0..n {
+                        let (sa, sb) = ((rsrc(at(i)) - ss).max(0.0), rsrc(at(i + 1)) - ss);
+                        let len_i = at(i + 1) - at(i);
+                        let rate = ((sb - sa) / len_i.max(1e-6)).clamp(0.1, 10.0);
+                        g.push_str(&format!(";[{tag}p{i}]atrim=start={}:end={},asetpts=PTS-STARTPTS,{},apad,atrim=0:{}[{tag}q{i}]",
+                            f(sa), f(sb.max(sa + 1e-3)), atempo_chain(rate).join(","), f(len_i)));
+                    }
+                    g.push_str(&format!(";{}concat=n={n}:v=0:a=1", (0..n).map(|i| format!("[{tag}q{i}]")).collect::<String>()));
+                    c.push(g);
+                } else if (sp - 1.0).abs() > 1e-9 { c.extend(atempo_chain(sp)); }
                 c.push(format!("atrim=0:{}", f(lb - l0)));
                 if clip.denoise { c.push("afftdn=nf=-25".into()); }
                 if clip.normalize { c.push("dynaudnorm=f=250:g=15".into()); }
                 c.extend(eq_filters(clip));
-                if volume != 1.0 { c.push(format!("volume={}", f(volume))); }
+                if vol_keyed {
+                    // t is ext-local time from l0; clip-local time = t + l0 - head.
+                    c.push(format!("volume='{}':eval=frame", key_expr(clip, "t", l0 - head, |p| p.volume.max(0.0) as f64)));
+                } else if volume != 1.0 { c.push(format!("volume={}", f(volume))); }
                 for &(fs_, fd, fin) in &fades {
                     if fs_ + fd <= l0 { continue; }
                     let (st, dd) = if fs_ >= l0 { (fs_ - l0, fd) } else { (0.0, fs_ + fd - l0) };
@@ -517,6 +678,38 @@ pub(crate) fn build(p: &Project, overlays: &HashMap<u64, PathBuf>, from: f64, o:
                 cx.filters.push(format!("[{i}:a]{}[{l}]", c.join(",")));
                 audio.push(format!("[{l}]"));
             }
+            let mine: Vec<String> = audio.drain(first_clip..).collect();
+            if mine.is_empty() { continue; }
+            let bus = cx.label("bus");
+            let lvl = if (tvol - 1.0).abs() > 1e-6 { format!("volume={}", f(tvol)) } else { "anull".into() };
+            if mine.len() == 1 {
+                cx.filters.push(format!("{}{lvl}[{bus}]", mine[0]));
+            } else {
+                cx.filters.push(format!("{}amix=inputs={}:duration=longest:dropout_transition=0:normalize=0,{lvl}[{bus}]", mine.join(""), mine.len()));
+            }
+            buses.push((bus, track.duck));
+        }
+        let ducked: Vec<String> = buses.iter().filter(|b| b.1).map(|b| b.0.clone()).collect();
+        let keys: Vec<String> = buses.iter().filter(|b| !b.1).map(|b| b.0.clone()).collect();
+        if !ducked.is_empty() && !keys.is_empty() {
+            // The other tracks drive a compressor on the ducked ones (sidechain).
+            let mut key_in = String::new();
+            for kb in &keys {
+                let (m_, k_) = (format!("{kb}m"), format!("{kb}k"));
+                cx.filters.push(format!("[{kb}]asplit[{m_}][{k_}]"));
+                audio.push(format!("[{m_}]"));
+                key_in.push_str(&format!("[{k_}]"));
+            }
+            let key = cx.label("key");
+            let outs: String = (0..ducked.len()).map(|i| format!("[{key}{i}]")).collect();
+            cx.filters.push(format!("{key_in}amix=inputs={}:duration=longest:dropout_transition=0:normalize=0,apad,asplit={}{outs}", keys.len(), ducked.len()));
+            for (i, db) in ducked.iter().enumerate() {
+                let dd = cx.label("duck");
+                cx.filters.push(format!("[{db}][{key}{i}]sidechaincompress=threshold=0.015:ratio=8:attack=20:release=400:makeup=1[{dd}]"));
+                audio.push(format!("[{dd}]"));
+            }
+        } else {
+            for b in &buses { audio.push(format!("[{}]", b.0)); }
         }
         cx.filters.push(format!("{}amix=inputs={}:duration=first:dropout_transition=0:normalize=0,atrim=0:{}[aout]", audio.join(""), audio.len(), f(d)));
         aout = Some("[aout]".to_string());
@@ -542,8 +735,44 @@ pub struct ExportSettings {
     /// Brings the whole sound to the streaming level (EBU R128, `LOUDNESS_TARGET`): measured first,
     /// then one gain for the whole file. MP4 and MP3 only.
     pub loudness: bool,
+    /// Encodes the MP4 picture on the graphics card when one can (falls back to the processor).
+    pub gpu: bool,
 }
-impl Default for ExportSettings { fn default() -> Self { ExportSettings { height: 0, quality: Quality::Standard, format: Format::Mp4, range: None, loudness: false } } }
+impl Default for ExportSettings { fn default() -> Self { ExportSettings { height: 0, quality: Quality::Standard, format: Format::Mp4, range: None, loudness: false, gpu: true } } }
+
+static GPU_FOUND: std::sync::OnceLock<Option<&'static str>> = std::sync::OnceLock::new();
+/// The graphics card's encoder if the test already ran (never waits): None = not known yet.
+pub fn gpu_encoder_known() -> Option<Option<&'static str>> { GPU_FOUND.get().copied() }
+/// H.264 encoder of the graphics card that really works here (tested once, on a tiny clip), if any.
+pub fn gpu_encoder() -> Option<&'static str> {
+    *GPU_FOUND.get_or_init(|| {
+        let list: &[&'static str] = if cfg!(target_os = "macos") { &["h264_videotoolbox"] } else { &["h264_nvenc", "h264_amf", "h264_qsv"] };
+        list.iter().copied().find(|enc| {
+            command("ffmpeg").args(["-hide_banner", "-loglevel", "error", "-nostdin", "-f", "lavfi", "-i", "color=c=black:s=320x240:r=30:d=0.3", "-c:v", enc, "-pix_fmt", "yuv420p", "-f", "null", "-"])
+                .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success())
+        })
+    })
+}
+
+/// Name shown for an encoder.
+pub fn encoder_label(enc: &str) -> &'static str {
+    match enc { "h264_nvenc" => "NVIDIA", "h264_amf" => "AMD", "h264_qsv" => "Intel", "h264_videotoolbox" => "Apple", _ => "processeur" }
+}
+
+/// Video encoder options for `enc` at `q`.
+fn video_args(enc: &str, q: Quality) -> Vec<String> {
+    let i = match q { Quality::Rapide => 0, Quality::Standard => 1, Quality::Haute => 2 };
+    let v: Vec<&str> = match enc {
+        "h264_nvenc" => vec!["-preset", ["p3", "p5", "p7"][i], "-rc", "vbr", "-cq", ["26", "21", "17"][i], "-b:v", "0"],
+        "h264_amf" => vec!["-quality", ["speed", "balanced", "quality"][i], "-rc", "cqp", "-qp_i", ["26", "21", "17"][i], "-qp_p", ["28", "23", "19"][i]],
+        "h264_qsv" => vec!["-preset", ["veryfast", "medium", "slow"][i], "-global_quality", ["26", "21", "17"][i]],
+        "h264_videotoolbox" => vec!["-q:v", ["50", "65", "80"][i]],
+        _ => vec!["-preset", ["veryfast", "medium", "slow"][i], "-crf", ["26", "21", "17"][i]],
+    };
+    let mut out = vec!["-c:v".to_string(), enc.to_string()];
+    out.extend(v.into_iter().map(String::from));
+    out
+}
 
 /// Integrated loudness of a normalised export (LUFS), its true peak ceiling (dBTP) and loudness range.
 pub const LOUDNESS_TARGET: f64 = -14.0;
@@ -567,7 +796,7 @@ fn loudnorm_target() -> String { format!("loudnorm=I={}:TP={}:LRA={}", f(LOUDNES
 /// line to 32 767 characters; `-/option file` reads the value from a file, ffmpeg 7 and later).
 fn graph_option(graph: String, file: &Path) -> Result<(&'static str, String, bool), String> {
     if graph.len() > LONG_GRAPH {
-        std::fs::write(file, &graph).map_err(|e| format!("Impossible d'écrire le graphe de filtres : {e}"))?;
+        std::fs::write(file, &graph).map_err(|e| if crate::i18n::english() { format!("Cannot write the filter graph: {e}") } else { format!("Impossible d'écrire le graphe de filtres : {e}") })?;
         Ok(("-/filter_complex", file.to_string_lossy().into_owned(), true))
     } else {
         Ok(("-filter_complex", graph, false))
@@ -599,7 +828,7 @@ fn measure_loudness(project: &Project, a: f64, b: f64, o: &Opts, work: &Path, ch
     cmd.args(["-hide_banner", "-nostdin", "-nostats"]).args(&g.args).args([gopt, &gval, "-map", "[lnm]", "-t", &f(dur), "-f", "null", "-"])
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
     let mut stderr = {
-        let mut slot = child.0.lock().map_err(|_| "Erreur interne.".to_string())?;
+        let mut slot = child.0.lock().map_err(|_| crate::i18n::t("Erreur interne.", "Internal error.").to_string())?;
         if cancelled.load(Ordering::SeqCst) { return Err(CANCELLED.into()); }
         let mut c = cmd.spawn().map_err(spawn_msg)?;
         let e = c.stderr.take().unwrap();
@@ -613,7 +842,7 @@ fn measure_loudness(project: &Project, a: f64, b: f64, o: &Opts, work: &Path, ch
     let lines: Vec<String> = String::from_utf8_lossy(&raw).lines().map(str::to_owned).collect();
     if !code.is_some_and(|c| c.success()) {
         let tail: Vec<&String> = lines.iter().filter(|l| !l.trim().is_empty()).collect();
-        return Err(format!("Échec de l'analyse du volume : {}", tail[tail.len().saturating_sub(3)..].iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" | ")));
+        return Err(if crate::i18n::english() { format!("Loudness analysis failed: {}", tail[tail.len().saturating_sub(3)..].iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" | ")) } else { format!("Échec de l'analyse du volume : {}", tail[tail.len().saturating_sub(3)..].iter().map(|s| s.as_str()).collect::<Vec<_>>().join(" | ")) });
     }
     Ok(loudnorm_measure(&lines))
 }
@@ -636,7 +865,7 @@ fn range_graph(p: &Project, overlays: &HashMap<u64, PathBuf>, a: f64, b: f64, o:
         if g.aout.is_some() { g.filters.push(format!("[aout]atrim=start={},asetpts=PTS-STARTPTS[acut]", f(skip))); au = "[acut]".into(); }
     }
     let d = g.duration - skip;
-    if !(d > 1e-3) { return Err("La plage à exporter est vide.".into()); }
+    if !(d > 1e-3) { return Err(crate::i18n::t("La plage à exporter est vide.", "The range to export is empty.").into()); }
     Ok((g, v, au, d))
 }
 
@@ -662,6 +891,8 @@ fn effect_parts(c: &Clip, px_scale: f64) -> (Vec<String>, Vec<String>) {
         let (rr, gg, bb) = (1.0 + 0.18 * te + 0.06 * ti, 1.0 + 0.02 * te - 0.14 * ti, 1.0 - 0.18 * te + 0.06 * ti);
         col.push(format!("colorchannelmixer=rr={}:gg={}:bb={}", f(rr), f(gg), f(bb)));
     }
+    if let Some(cv) = &c.curves { let s = cv.ffmpeg(); if !s.is_empty() { col.push(s); } }
+    if let Some(l) = c.lut.as_ref().and_then(|p| lut_arg(p)) { col.push(l); }
     let hue = fin(e.hue, 0.0).clamp(-180.0, 180.0);
     if hue != 0.0 { col.push(format!("hue=h={}", f(hue as f64))); }
     if e.grayscale { col.push("hue=s=0".into()); }
@@ -693,6 +924,15 @@ fn effect_parts(c: &Clip, px_scale: f64) -> (Vec<String>, Vec<String>) {
     (col, geo)
 }
 
+/// `lut3d` filter for a .cube file, path escaped for a filter graph; None when the file is missing or its
+/// path cannot be written there (quotes, commas).
+fn lut_arg(p: &Path) -> Option<String> {
+    if !p.is_file() { return None; }
+    let s = p.to_string_lossy().replace('\\', "/");
+    if s.contains(['\'', ',', ';', '[', ']']) { return None; }
+    Some(format!("lut3d=file='{}'", s.replace(':', "\\:")))
+}
+
 /// Chroma key of a clip: the key, then despill (green or blue screens only). Each part is free of
 /// commas (alpha_safe splits chains on them); alpha_safe runs them before every other effect.
 fn key_parts(c: &Clip) -> Vec<String> {
@@ -710,7 +950,7 @@ fn key_parts(c: &Clip) -> Vec<String> {
 fn is_key(part: &str) -> bool { part.starts_with("chromakey=") }
 
 /// True when a clip_filters chain must go through `alpha_safe` even for an opaque source (it keys).
-pub(crate) fn needs_alpha(vf: &str) -> bool { vf.split(',').any(|s| is_key(s.trim())) }
+pub(crate) fn needs_alpha(vf: &str) -> bool { split_chain(vf).iter().any(|s| is_key(s)) }
 
 /// ffmpeg video filter chain for a clip's effects (eq, hue, gblur, colorchannelmixer for sepia, vignette, hflip, vflip, format=gray...).
 /// `px_scale` = decoded clip width / clip width in project px at max(scale, end_scale) (so blur radius stays proportional);
@@ -725,13 +965,26 @@ pub fn clip_filters(clip: &Clip, px_scale: f64) -> String {
     all.join(",")
 }
 
+/// Filters of a chain, split on the commas outside quotes.
+pub(crate) fn split_chain(vf: &str) -> Vec<&str> {
+    let mut out = vec![];
+    let (mut q, mut start) = (false, 0);
+    for (i, ch) in vf.char_indices() {
+        if ch == '\'' { q = !q; }
+        if ch == ',' && !q { out.push(vf[start..i].trim()); start = i + 1; }
+    }
+    out.push(vf[start..].trim());
+    out.retain(|s| !s.is_empty());
+    out
+}
+
 /// Wraps a clip_filters chain so the picture keeps its alpha (colour filters such as eq drop it).
 /// The key runs first, on the picture as decoded; the colour filters run on the colour only; blur, flips
 /// and the crop run on colour and alpha. `src_alpha`: the source may have transparent parts (images).
 /// chromakey replaces the alpha, so there the key mask is multiplied with the picture's own alpha.
 pub(crate) fn alpha_safe(vf: &str, tag: &str, src_alpha: bool) -> String {
     let geo_name = |s: &str| s.starts_with("gblur") || s == "hflip" || s == "vflip" || s.starts_with("drawbox");
-    let parts: Vec<&str> = vf.split(',').map(str::trim).filter(|s| !s.is_empty()).collect();
+    let parts: Vec<&str> = split_chain(vf);
     let key: Vec<&str> = parts.iter().copied().filter(|s| is_key(s)).collect();
     let col: Vec<&str> = parts.iter().copied().filter(|s| !geo_name(s) && !is_key(s)).collect();
     let geo: Vec<&str> = parts.iter().copied().filter(|s| geo_name(s)).collect();
@@ -754,6 +1007,18 @@ pub(crate) fn alpha_safe(vf: &str, tag: &str, src_alpha: bool) -> String {
 
 const CANCELLED: &str = "Export annulé.";
 
+/// Overlay map keys with this bit hold the mask pictures of the clip (the other bits).
+pub(crate) const MASK_BIT: u64 = 1 << 62;
+
+/// Size (even) at which the export draws the picture of media clip `c` in a `wf` x `hf` frame.
+fn fit_size(c: &Clip, sw: f64, sh: f64, wf: f64, hf: f64) -> (u32, u32) {
+    let s0 = (cval(c, |p| p.scale) as f64).max(0.01);
+    let s1 = if c.keys.is_empty() { c.motion.map(|m| (m.end_scale as f64).max(0.01)).unwrap_or(s0) } else { s0 };
+    let smax = s0.max(s1).max(c.pose_max(|p| p.scale) as f64);
+    let fit = (wf / sw).min(hf / sh) * smax;
+    (even(sw * fit), even(sh * fit))
+}
+
 /// Writes `f` as a PNG with fast compression (overlays are large and mostly transparent).
 fn save_png(f: &crate::media::Frame, path: &Path) -> Result<(), String> {
     use image::ImageEncoder;
@@ -773,9 +1038,41 @@ fn render_overlays(p: &Project, w: u32, h: u32, dir: &Path, only: Option<(f64, f
         .filter(|c| c.media_id.is_none() && (c.title.is_some() || c.shape.is_some()))
         .filter(|c| only.is_none_or(|(a, b)| c.end() >= a && c.start <= b))
         .collect();
+    // Masks of media clips: one coverage picture, or one per frame when the mask follows an object.
+    let masked: Vec<&Clip> = p.tracks.iter().filter(|t| t.kind == TrackKind::Video && !t.hidden).flat_map(|t| &t.clips)
+        .filter(|c| c.mask.is_some() && c.media_id.and_then(|m| p.media(m)).is_some_and(|m| m.kind != MediaType::Audio))
+        .filter(|c| only.is_none_or(|(a, b)| c.end() >= a && c.start <= b))
+        .collect();
+    let out = Mutex::new(HashMap::new());
+    for c in &masked {
+        let (Some(m), Some(md)) = (&c.mask, c.media_id.and_then(|id| p.media(id))) else { continue };
+        let (fw, fh) = fit_size(c, md.width.max(1) as f64, md.height.max(1) as f64, w as f64, h as f64);
+        let fps = p.fps.max(1) as f64;
+        let write = |tau: f64, path: &Path| -> Result<(), String> {
+            let g = crate::mask::coverage(m, fw as usize, fh as usize, tau);
+            image::GrayImage::from_raw(fw, fh, g).ok_or("Masque invalide.")?.save(path).map_err(|e| format!("Impossible d'écrire le masque : {e}"))
+        };
+        if m.track.is_empty() {
+            let path = dir.join(format!("mask_{}.png", c.id));
+            write(0.0, &path)?;
+            if let Ok(mut o) = out.lock() { o.insert(c.id | MASK_BIT, path); }
+        } else {
+            let seq = dir.join(format!("mask_{}", c.id));
+            std::fs::create_dir_all(&seq).map_err(|e| e.to_string())?;
+            let n = (dur_of(c) * fps).ceil() as usize + 1;
+            let r: Result<(), String> = {
+                use rayon::prelude::*;
+                (0..n).into_par_iter().try_for_each(|i| {
+                    if cancel.load(Ordering::Relaxed) { return Err(CANCELLED.to_string()); }
+                    write(i as f64 / fps, &seq.join(format!("{i:05}.png")))
+                })
+            };
+            r?;
+            if let Ok(mut o) = out.lock() { o.insert(c.id | MASK_BIT, seq); }
+        }
+    }
     let total = clips.len();
     let (next, done) = (AtomicUsize::new(0), AtomicUsize::new(0));
-    let out = Mutex::new(HashMap::new());
     let err: Mutex<Option<String>> = Mutex::new(None);
     let ph = p.height.max(1);
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).clamp(1, 8).min(total.max(1));
@@ -937,11 +1234,15 @@ fn export_worker(project: &Project, out: &Path, settings: &ExportSettings, state
             set_stage("Préparation du montage…".into());
         }
         if let Some(dir) = out.parent() { if !dir.as_os_str().is_empty() { let _ = std::fs::create_dir_all(dir); } }
-        let mut cmd = command("ffmpeg");
-        cmd.args(["-hide_banner", "-y", "-nostdin", "-nostats", "-progress", "pipe:1"]).args(&g.args);
         if settings.format == Format::Gif {
             g.filters.push(format!("{vlab}split[gp0][gp1];[gp0]palettegen=stats_mode=diff[gpal];[gp1][gpal]paletteuse=dither=bayer:bayer_scale=4[gif]"));
         }
+        let gpu_try = settings.format == Format::Mp4 && settings.gpu && gpu_encoder().is_some();
+        let mut last = Err(String::new());
+        for cpu_only in if gpu_try { vec![false, true] } else { vec![true] } {
+        if cpu_only && gpu_try { set_stage("La carte graphique n’a pas pu encoder : reprise sur le processeur…".into()); }
+        let mut cmd = command("ffmpeg");
+        cmd.args(["-hide_banner", "-y", "-nostdin", "-nostats", "-progress", "pipe:1"]).args(&g.args);
         let (gopt, gval, graph_file) = graph_option(g.filters.join(";"), &work.join("graph.txt"))?;
         let argv: usize = g.args.iter().map(|a| a.len() + 3).sum::<usize>() + gval.len() + out.as_os_str().len() + 400;
         if argv > 32_000 {
@@ -949,10 +1250,10 @@ fn export_worker(project: &Project, out: &Path, settings: &ExportSettings, state
         }
         match settings.format {
             Format::Mp4 => {
-                let (crf, preset) = match settings.quality { Quality::Rapide => ("26", "veryfast"), Quality::Standard => ("21", "medium"), Quality::Haute => ("17", "slow") };
-                cmd.args([gopt, &gval, "-map", &vlab, "-map", &alab,
-                    "-c:v", "libx264", "-preset", preset, "-crf", crf, "-pix_fmt", "yuv420p", "-r", &f(fps),
-                    "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart"]);
+                let enc = if settings.gpu && !cpu_only { gpu_encoder().unwrap_or("libx264") } else { "libx264" };
+                cmd.args([gopt, &gval, "-map", &vlab, "-map", &alab]);
+                cmd.args(video_args(enc, settings.quality));
+                cmd.args(["-pix_fmt", "yuv420p", "-r", &f(fps), "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2", "-movflags", "+faststart"]);
             }
             Format::Gif => {
                 cmd.args([gopt, &gval, "-map", "[gif]", "-loop", "0", "-r", &f(fps), "-f", "gif"]);
@@ -998,7 +1299,11 @@ fn export_worker(project: &Project, out: &Path, settings: &ExportSettings, state
             Err(format!("Échec de ffmpeg{hint} : {}", lines[lines.len().saturating_sub(3)..].join(" | ")))
         };
         if r.is_err() { let _ = std::fs::remove_file(out); }
-        r
+        let stop = r.is_ok() || cancelled.load(Ordering::SeqCst);
+        last = r;
+        if stop { break; }
+        }
+        last
     })();
     let _ = std::fs::remove_dir_all(&work);
     res
@@ -1124,21 +1429,21 @@ mod tests {
         let d = app_dir("tests").join("volume");
         std::fs::create_dir_all(&d).unwrap();
         let (raw, norm) = (d.join("brut.mp3"), d.join("normalise.mp3"));
-        run(&p, &raw, &ExportSettings { format: Format::Mp3, ..Default::default() });
-        run(&p, &norm, &ExportSettings { format: Format::Mp3, loudness: true, ..Default::default() });
+        run(&p, &raw, &ExportSettings { format: Format::Mp3, gpu: false, ..Default::default() });
+        run(&p, &norm, &ExportSettings { format: Format::Mp3, loudness: true, gpu: false, ..Default::default() });
         let (l_raw, l_norm) = (lufs(&raw), lufs(&norm));
         assert!(l_raw < -25.0, "niveau du mixage : {l_raw}");
         assert!((l_norm - LOUDNESS_TARGET).abs() < 1.0, "niveau normalisé : {l_norm}");
         // A range: measured and normalised on its own part (2 s of the 4).
         let part = d.join("partie.mp3");
-        run(&p, &part, &ExportSettings { format: Format::Mp3, loudness: true, range: Some((1.0, 3.0)), ..Default::default() });
+        run(&p, &part, &ExportSettings { format: Format::Mp3, loudness: true, range: Some((1.0, 3.0)), gpu: false, ..Default::default() });
         assert!((fmt_duration(&part) - 2.0).abs() < 0.15 && (lufs(&part) - LOUDNESS_TARGET).abs() < 1.0, "partie : {}", lufs(&part));
         // Silent montage (video without sound): the analysis finds nothing to bring up, the export goes on.
         let mut q = small();
         q.media.push(crate::media::probe(&muet, 8).unwrap());
         q.tracks[1].clips.push(Clip { id: 2, media_id: Some(8), out: 1.0, ..Default::default() });
         let silent = d.join("muet.mp4");
-        run(&q, &silent, &ExportSettings { loudness: true, ..Default::default() });
+        run(&q, &silent, &ExportSettings { loudness: true, gpu: false, ..Default::default() });
         assert!(ffprobe_streams(&silent).iter().any(|(k, _)| k == "audio"));
         let _ = va;
     }
@@ -1556,12 +1861,82 @@ mod tests {
         }
         assert_eq!(p.transitions().len(), 3);
         let out = dir.join("fenetres.mp4");
-        run(&p, &out, &ExportSettings { quality: Quality::Haute, ..Default::default() });
+        run(&p, &out, &ExportSettings { quality: Quality::Haute, gpu: false, ..Default::default() });
         for (i, t) in [(0usize, 1.8), (1, 6.0), (2, 10.24)] { // frame-aligned times inside the windows
             let s = still(&p, t, &format!("still_{i}.png"));
             let e = grab(&out, t, &dir.join(format!("still_ref_{i}.png")));
             assert!(mad(&s, &e) < 6.0, "{i} {}", mad(&s, &e));
         }
+    }
+
+    /// Keyframes, speed ramp, tracked blur mask, curves, LUT, blend mode, track level and ducking all go
+    /// through ffmpeg together; then a pixelate mask on the graphics card's encoder and a still capture.
+    /// Keyed opacity on a clip that starts late: the fade follows clip time, not timeline time.
+    #[test]
+    fn keyed_opacity_late_clip() {
+        use crate::model::{Key, Pose};
+        let dir = app_dir("tests").join("new_features");
+        let _ = std::fs::create_dir_all(&dir);
+        let mut p = small();
+        let mut a = clip(1, Some(10), 2.0, 0.0, 2.0);
+        let p0 = Pose { scale: 1.0, x: 0.0, y: 0.0, rotation: 0.0, opacity: 1.0, volume: 1.0 };
+        a.keys = vec![Key::at(0.0, p0, Ease::Linear), Key::at(2.0, Pose { opacity: 0.0, ..p0 }, Ease::Linear)];
+        p.tracks[1].clips = vec![a];
+        let out = dir.join("opacite_tardive.mp4");
+        run(&p, &out, &ExportSettings { quality: Quality::Haute, gpu: false, ..Default::default() });
+        let mean = |im: &image::RgbaImage| im.pixels().map(|q| q[0] as f64 + q[1] as f64 + q[2] as f64).sum::<f64>() / (im.width() * im.height()) as f64;
+        let (start, mid, end) = (grab(&out, 2.05, &dir.join("op_debut.png")), grab(&out, 3.0, &dir.join("op_milieu.png")), grab(&out, 3.9, &dir.join("op_fin.png")));
+        let (m0, m1, m2) = (mean(&start), mean(&mid), mean(&end));
+        assert!(m1 < m0 * 0.65 && m1 > m0 * 0.35, "{m0} {m1}");
+        assert!(m2 < m0 * 0.12, "{m0} {m2}");
+    }
+
+    #[test]
+    fn new_features_export() {
+        use crate::model::{Curves, Key, Mask, MaskKind, MaskMode, Pose};
+        let dir = app_dir("tests").join("new_features");
+        let _ = std::fs::create_dir_all(&dir);
+        let lut = dir.join("identite.cube");
+        std::fs::write(&lut, "LUT_3D_SIZE 2\n0 0 0\n1 0 0\n0 1 0\n1 1 0\n0 0 1\n1 0 1\n0 1 1\n1 1 1\n").unwrap();
+        let mut p = small();
+        let mut a = clip(1, Some(10), 0.0, 0.0, 3.0);
+        a.speed = 0.5;
+        a.speed_end = Some(2.0);
+        assert!((a.duration() - 2.4).abs() < 1e-9);
+        let p0 = Pose { scale: 1.0, x: 0.0, y: 0.0, rotation: 0.0, opacity: 1.0, volume: 1.0 };
+        a.keys = vec![Key::at(0.0, p0, Ease::Linear), Key::at(2.0, Pose { scale: 0.5, x: 60.0, y: -20.0, rotation: 30.0, opacity: 0.4, volume: 0.2 }, Ease::InOut)];
+        a.mask = Some(Mask { mode: MaskMode::Blur, track: vec![[0.0, 0.3, 0.5], [2.0, 0.7, 0.5]], ..Default::default() });
+        a.curves = Some(Curves { master: vec![[0.0, 0.0], [0.5, 0.65], [1.0, 1.0]], ..Default::default() });
+        a.lut = Some(lut.clone());
+        let fx = clip_filters(&a, 1.0);
+        assert!(fx.contains("curves=master='0.000/0.000 0.500/0.650 1.000/1.000'") && fx.contains("lut3d=file="), "{fx}");
+        assert_eq!(split_chain("a=1,curves=master='0/0 1/1',lut3d=file='C\\:/x,y.cube'").len(), 3);
+        let mut b = clip(2, Some(12), 0.5, 0.0, 1.5);
+        b.blend = BlendMode::Screen;
+        b.scale = 0.5;
+        b.mask = Some(Mask { mode: MaskMode::Keep, kind: MaskKind::Rectangle, ..Default::default() });
+        p.tracks[1].clips = vec![a.clone()];
+        p.tracks[0].clips = vec![b];
+        p.tracks[2].clips = vec![clip(3, Some(13), 0.0, 0.0, 2.4)];
+        p.tracks[2].duck = true;
+        p.tracks[2].volume = 0.8;
+        let out = dir.join("tout.mp4");
+        run(&p, &out, &ExportSettings { quality: Quality::Rapide, gpu: false, ..Default::default() });
+        assert!((fmt_duration(&out) - 2.4).abs() < 0.12, "{}", fmt_duration(&out));
+        let _ = (grab(&out, 0.2, &dir.join("tout_debut.png")), grab(&out, 2.2, &dir.join("tout_fin.png")));
+
+        let mut c = a.clone();
+        c.mask = Some(Mask { mode: MaskMode::Pixelate, amount: 0.05, kind: MaskKind::Rectangle, ..Default::default() });
+        c.keys.clear();
+        c.speed_end = None;
+        c.speed = 1.0;
+        p.tracks[1].clips = vec![c];
+        p.tracks[0].clips.clear();
+        let out = dir.join("pixels.mp4");
+        run(&p, &out, &ExportSettings { quality: Quality::Rapide, gpu: true, ..Default::default() });
+        assert!((fmt_duration(&out) - 3.0).abs() < 0.12);
+        render_still(&p, 1.0, &dir.join("pixels_still.png")).unwrap();
+        println!("encodeur : {:?}", gpu_encoder());
     }
 
     #[test]
@@ -1579,7 +1954,7 @@ mod tests {
         p.tracks[0].hidden = true;
         assert_eq!(p.transitions().len(), 2);
         let out = dir.join("chain.mp4");
-        run(&p, &out, &ExportSettings { quality: Quality::Rapide, ..Default::default() });
+        run(&p, &out, &ExportSettings { quality: Quality::Rapide, gpu: false, ..Default::default() });
         assert!((fmt_duration(&out) - 4.5).abs() < 0.1);
         let fr = grab(&out, 0.3, &dir.join("chain_a.png"));
         assert!(red_box(&fr).4 < 20000, "V2 masquée visible");
@@ -1598,7 +1973,7 @@ mod tests {
         assert!(fx.contains("gblur=sigma=4") && fx.contains("hflip") && fx.contains("vignette"), "{fx}");
         assert_eq!(clip_filters(&clip(9, None, 0.0, 0.0, 1.0), 1.0), "");
         let out = dir.join("effects.mp4");
-        run(&p, &out, &ExportSettings { quality: Quality::Haute, ..Default::default() });
+        run(&p, &out, &ExportSettings { quality: Quality::Haute, gpu: false, ..Default::default() });
         let ex = grab(&out, 1.0, &dir.join("effects.png"));
         let pv = crate::media::frame_at(p.media(10).unwrap(), 2.0, 320, 180, &fx).unwrap();
         let pv = image::RgbaImage::from_raw(pv.width, pv.height, pv.rgba).unwrap();
@@ -1660,23 +2035,23 @@ mod tests {
         p.width = 1920; p.height = 1080;
         p.tracks[1].clips = vec![clip(1, Some(10), 0.0, 0.0, 1.5)];
         let out = dir.join("hd.mp4");
-        run(&p, &out, &ExportSettings { height: 720, quality: Quality::Rapide, format: Format::Mp4, ..Default::default() });
+        run(&p, &out, &ExportSettings { height: 720, quality: Quality::Rapide, format: Format::Mp4, gpu: false, ..Default::default() });
         let o = command("ffprobe").args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0"]).arg(&out).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "1280,720");
         assert!((fmt_duration(&out) - 1.5).abs() < 0.1);
         let out = dir.join("anim.gif");
-        run(&p, &out, &ExportSettings { height: 0, quality: Quality::Standard, format: Format::Gif, ..Default::default() });
+        run(&p, &out, &ExportSettings { height: 0, quality: Quality::Standard, format: Format::Gif, gpu: false, ..Default::default() });
         let o = command("ffprobe").args(["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=codec_name,width,height", "-of", "csv=p=0"]).arg(&out).output().unwrap();
         assert_eq!(String::from_utf8_lossy(&o.stdout).trim(), "gif,960,540");
         assert!((fmt_duration(&out) - 1.5).abs() < 0.1, "{}", fmt_duration(&out));
         let out = dir.join("son.mp3");
-        run(&p, &out, &ExportSettings { height: 0, quality: Quality::Standard, format: Format::Mp3, ..Default::default() });
+        run(&p, &out, &ExportSettings { height: 0, quality: Quality::Standard, format: Format::Mp3, gpu: false, ..Default::default() });
         let st = ffprobe_streams(&out);
         assert!(st.len() == 1 && st[0].0 == "audio", "{st:?}");
         assert!((fmt_duration(&out) - 1.5).abs() < 0.1);
         // In/out range: only that part, picture and sound.
         let out = dir.join("plage.mp4");
-        run(&p, &out, &ExportSettings { height: 360, quality: Quality::Rapide, format: Format::Mp4, range: Some((0.5, 1.2)), loudness: false });
+        run(&p, &out, &ExportSettings { height: 360, quality: Quality::Rapide, format: Format::Mp4, range: Some((0.5, 1.2)), gpu: false, loudness: false });
         assert!((fmt_duration(&out) - 0.7).abs() < 0.1, "{}", fmt_duration(&out));
         assert_eq!(ffprobe_streams(&out).len(), 2);
     }
@@ -1690,7 +2065,7 @@ mod tests {
         a.transition = Some(Transition { kind: TransitionKind::WipeLeft, duration: 1.0 });
         p.tracks[1].clips = vec![a, clip(2, Some(10), 5.0, 0.0, 2.0)];
         let out = dir.join("freeze.mp4");
-        run(&p, &out, &ExportSettings { quality: Quality::Haute, ..Default::default() });
+        run(&p, &out, &ExportSettings { quality: Quality::Haute, gpu: false, ..Default::default() });
         assert!((fmt_duration(&out) - 7.0).abs() < 0.1);
         let last = grab(&out, 4.48, &dir.join("freeze_last.png"));
         let f75 = grab(&out, 5.24, &dir.join("freeze_75.png"));
@@ -1708,7 +2083,7 @@ mod tests {
         let fx = clip_filters(&im, 1.0);
         let s = still(&p, 0.5, "img_fx.png");
         let out = dir.join("img_fx.mp4");
-        run(&p, &out, &ExportSettings { quality: Quality::Haute, ..Default::default() });
+        run(&p, &out, &ExportSettings { quality: Quality::Haute, gpu: false, ..Default::default() });
         let e = grab(&out, 0.52, &dir.join("img_fx_export.png"));
         assert!(mad(&s, &e) < 4.0);
         let m = p.media(12).unwrap();
