@@ -2256,16 +2256,20 @@ impl App {
                 ui.label(egui::RichText::new(icon::UPDATE).font(theme::icon_font(18.0)).color(theme::ACCENT));
                 ui.label(egui::RichText::new(if crate::i18n::english() { format!("What's new in Raccord {}", env!("CARGO_PKG_VERSION")) } else { format!("Nouveautés de Raccord {}", env!("CARGO_PKG_VERSION")) }).font(theme::semibold(18.0)));
             });
-            for (title, items) in parse_notes(if crate::i18n::english() { PATCH_NOTES_EN } else { PATCH_NOTES }) {
-                ui.add_space(theme::S2);
-                ui.label(egui::RichText::new(title).font(theme::semibold(14.0)).color(theme::ACCENT_HI));
-                for it in items {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.label(egui::RichText::new("•").color(theme::ACCENT));
-                        ui.label(egui::RichText::new(it).color(theme::TEXT));
-                    });
+            // A long patch note scrolls, so « Fermer » always stays on screen.
+            let max_h = (ctx.content_rect().height() - 150.0).max(120.0);
+            egui::ScrollArea::vertical().id_salt("notes_scroll").max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+                for (title, items) in parse_notes(if crate::i18n::english() { PATCH_NOTES_EN } else { PATCH_NOTES }) {
+                    ui.add_space(theme::S2);
+                    ui.label(egui::RichText::new(title).font(theme::semibold(14.0)).color(theme::ACCENT_HI));
+                    for it in items {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(egui::RichText::new("•").color(theme::ACCENT));
+                            ui.label(egui::RichText::new(it).color(theme::TEXT));
+                        });
+                    }
                 }
-            }
+            });
             ui.add_space(theme::S3);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if theme::button(ui, None, crate::i18n::t("Fermer", "Close"), true, true).clicked() { close = true; }

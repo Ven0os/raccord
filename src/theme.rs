@@ -373,9 +373,15 @@ pub fn button_width(ui: &Ui, ic: Option<&str>, label: &str, primary: bool) -> f3
 /// Button with an icon and a label. `primary` = filled accent.
 pub fn button(ui: &mut Ui, ic: Option<&str>, label: &str, primary: bool, enabled: bool) -> Response {
     let font = if primary { semibold(13.5) } else { FontId::proportional(13.5) };
-    let galley = ui.painter().layout_no_wrap(label.to_string(), font, Color32::WHITE);
     let icon_w = if ic.is_some() { 22.0 } else { 0.0 };
-    let size = vec2(galley.size().x + icon_w + 24.0, 30.0);
+    let mut galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), Color32::WHITE);
+    // A label wider than the room left wraps onto more lines: a too-wide button pushed the
+    // inspector's content past the panel's left edge.
+    let room = ui.available_width() - icon_w - 24.0;
+    if galley.size().x > room && room > 40.0 {
+        galley = ui.painter().layout(label.to_string(), font, Color32::WHITE, room);
+    }
+    let size = vec2(galley.size().x + icon_w + 24.0, (galley.size().y + 12.0).max(30.0));
     let (rect, r) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
     let (h, p) = anim(ui, &r);
     if ui.is_rect_visible(rect) {
@@ -463,7 +469,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, id: impl std::hash::Hash + st
 /// Collapsible section with an animated chevron and body. Returns the body result when open.
 pub fn section<R>(ui: &mut Ui, id: impl std::hash::Hash + std::fmt::Debug, ic: &str, title: &str, default_open: bool, body: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     let id = ui.make_persistent_id(Id::new(id));
-    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open);
+    let mut state = egui::collapsing_header::CollapsingState::load_with_default_open(ui.ctx(), id, default_open || cfg!(test));
     let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::click());
     if r.clicked() { state.toggle(ui); }
     let open = state.openness(ui.ctx());

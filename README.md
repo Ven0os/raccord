@@ -2,7 +2,7 @@
 
 # Raccord
 
-Logiciel de montage vidéo natif pour **Windows** et **Mac**, écrit en Rust (egui). Version actuelle : **0.2.0**.
+Logiciel de montage vidéo natif pour **Windows** et **Mac**, écrit en Rust (egui). Version actuelle : **0.2.1**.
 
 Raccord réunit dans une seule fenêtre ce qu’il faut pour monter une vidéo du début à la fin : import des rushs,
 timeline multipiste magnétique, 55 transitions, effets et étalonnage, fond vert, titres animés, sous-titres, formes

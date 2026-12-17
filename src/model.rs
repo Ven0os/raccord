@@ -607,6 +607,7 @@ impl Default for Clip {
 
 impl Clip {
     /// Animated (scale, x, y) at timeline time `t`.
+    #[cfg(test)]
     pub fn pose(&self, t: f64) -> (f32, f32, f32) {
         let p = self.pose_at(t);
         (p.scale, p.x, p.y)

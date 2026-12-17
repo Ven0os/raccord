@@ -19,3 +19,5 @@
 ## Fixes
 
 - A clip moved onto another one goes to the first free space, with a message.
+- Inspector: rows that were too wide (a title's « Entrance », LUT, border, blend and transition lists) pushed the panel off the screen on the left. They now fit in the panel, even at its smallest.
+- What's new window: the list scrolls, the « Close » button stays on screen.

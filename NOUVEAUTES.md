@@ -19,3 +19,5 @@
 ## Corrections
 
 - Un clip déplacé sur un autre est replacé au premier espace libre, avec un message.
+- Inspecteur : des lignes trop larges (« Apparition » d’un titre, LUT, bordure, listes de fusion et de transition) poussaient le panneau hors de l’écran à gauche. Elles tiennent maintenant dans le panneau, même réduit au minimum.
+- Fenêtre des nouveautés : la liste défile, le bouton « Fermer » reste à l’écran.

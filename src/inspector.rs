@@ -199,6 +199,24 @@ fn row(ui: &mut Ui, label: &str, add: impl FnOnce(&mut Ui) -> bool) -> bool {
     ui.horizontal(|ui| { prop_label(ui, label); add(ui) }).inner
 }
 
+/// Width of a drop-down list in a property row: at most 150 px, never past the panel's edge
+/// (the arrow comes on top of this width).
+fn combo_width(ui: &Ui) -> f32 {
+    (ui.available_width() - 24.0).clamp(60.0, 150.0)
+}
+
+/// Side-by-side choice buttons, or a drop-down list when they do not fit: too-wide buttons pushed
+/// the whole inspector past the panel's left edge. Returns true when the value changed.
+fn choice<T: PartialEq + Copy>(ui: &mut Ui, id: &str, value: &mut T, items: &[(T, &str)]) -> bool {
+    if theme::segmented_width(ui, items) <= ui.available_width() { return theme::segmented(ui, id, value, items); }
+    let mut ch = false;
+    let cur = items.iter().find(|i| i.0 == *value).map_or("", |i| i.1);
+    egui::ComboBox::from_id_salt((id, "list")).selected_text(cur).width(combo_width(ui)).truncate().show_ui(ui, |ui| {
+        for &(k, l) in items { ch |= ui.selectable_value(value, k, l).changed(); }
+    });
+    ch
+}
+
 fn color_row(ui: &mut Ui, label: &str, c: &mut [u8; 4]) -> bool {
     row(ui, label, |ui| ui.color_edit_button_srgba_unmultiplied(c).changed())
 }
@@ -262,7 +280,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, selected: Option<u64>, x: &mut Extra, 
     if let Some(y) = scroll { area = area.vertical_scroll_offset(y); }
     area.show(ui, |ui| {
         ui.add_enabled_ui(!locked, |ui| {
-            ui.spacing_mut().slider_width = (ui.available_width() - 96.0 - 90.0).clamp(60.0, 200.0);
+            // 96 label column, 90 value box, 14 section margins.
+            ui.spacing_mut().slider_width = (ui.available_width() - 96.0 - 90.0 - 14.0).clamp(50.0, 200.0);
             ui.set_max_width(ui.available_width());
             section(ui, "sec_time", icon::FLAG, crate::i18n::t("Temps", "Time"), true, |ui| {
                 timing |= row(ui, crate::i18n::t("Début", "Start"), |ui| ui.add(DragValue::new(&mut c.start).speed(0.05).range(0.0..=1e6).max_decimals(3).fr().suffix(" s")).changed());
@@ -315,7 +334,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, selected: Option<u64>, x: &mut Extra, 
                         Some(t) => {
                             row(ui, "Type", |ui| {
                                 let mut ch = false;
-                                egui::ComboBox::from_id_salt("insp_tr_kind").selected_text(t.kind.label()).width(150.0).height(420.0).show_ui(ui, |ui| {
+                                egui::ComboBox::from_id_salt("insp_tr_kind").selected_text(t.kind.label()).width(combo_width(ui)).truncate().height(420.0).show_ui(ui, |ui| {
                                     for g in TransitionGroup::ALL {
                                         ui.label(egui::RichText::new(g.label()).small().strong().color(theme::ACCENT));
                                         for k in TransitionKind::ALL.into_iter().filter(|k| k.group() == g) {
@@ -358,7 +377,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, selected: Option<u64>, x: &mut Extra, 
                     row(ui, crate::i18n::t("Opacité", "Opacity"), |ui| ui.add(Slider::new(&mut c.opacity, 0.0..=1.0).step_by(0.01).percent()).changed());
                     row(ui, crate::i18n::t("Fusion", "Blend"), |ui| {
                         let mut ch = false;
-                        egui::ComboBox::from_id_salt("insp_blend").selected_text(c.blend.label()).show_ui(ui, |ui| {
+                        egui::ComboBox::from_id_salt("insp_blend").selected_text(c.blend.label()).width(combo_width(ui)).truncate().show_ui(ui, |ui| {
                             for b in BlendMode::ALL { ch |= ui.selectable_value(&mut c.blend, b, b.label()).changed(); }
                         });
                         ch
@@ -453,12 +472,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, selected: Option<u64>, x: &mut Extra, 
                         if let Some(m) = &mut c.mask {
                             row(ui, crate::i18n::t("Effet", "Effect"), |ui| {
                                 let mut ch = false;
-                                egui::ComboBox::from_id_salt("insp_mask_mode").selected_text(m.mode.label()).show_ui(ui, |ui| {
+                                egui::ComboBox::from_id_salt("insp_mask_mode").selected_text(m.mode.label()).width(combo_width(ui)).truncate().show_ui(ui, |ui| {
                                     for k in MaskMode::ALL { ch |= ui.selectable_value(&mut m.mode, k, k.label()).changed(); }
                                 });
                                 ch
                             });
-                            row(ui, crate::i18n::t("Forme", "Shape"), |ui| theme::segmented(ui, "insp_mask_kind", &mut m.kind, &[(MaskKind::Ellipse, "Ellipse"), (MaskKind::Rectangle, "Rectangle")]));
+                            row(ui, crate::i18n::t("Forme", "Shape"), |ui| choice(ui, "insp_mask_kind", &mut m.kind, &[(MaskKind::Ellipse, "Ellipse"), (MaskKind::Rectangle, "Rectangle")]));
                             let tracked = !m.track.is_empty();
                             if !tracked {
                                 row(ui, "Centre X", |ui| ui.add(Slider::new(&mut m.cx, 0.0..=1.0).step_by(0.005).percent()).changed());
@@ -537,10 +556,12 @@ pub fn show(ui: &mut Ui, p: &mut Project, selected: Option<u64>, x: &mut Extra, 
                                 Some(l) => {
                                     let name = l.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
                                     let col = if l.is_file() { theme::TEXT } else { theme::warn() };
-                                    ui.add(egui::Label::new(egui::RichText::new(name).small().color(col)).truncate()).on_hover_text(l.display().to_string());
+                                    // The name shortens to leave room for « Retirer » on the same row.
+                                    let room = (ui.available_width() - 80.0).max(30.0);
+                                    ui.scope(|ui| { ui.set_max_width(room); ui.add(egui::Label::new(egui::RichText::new(name).small().color(col)).truncate()) }).inner.on_hover_text(l.display().to_string());
                                     if ui.small_button(crate::i18n::t("Retirer", "Remove")).clicked() { c.lut = None; ch = true; }
                                 }
-                                None => if ui.small_button(crate::i18n::t("Choisir un fichier .cube", "Choose a .cube file")).clicked() { action = Some(Action::PickLut(c.id)); },
+                                None => if ui.small_button(crate::i18n::t("Choisir un .cube", "Choose a .cube")).clicked() { action = Some(Action::PickLut(c.id)); },
                             }
                             ch
                         });
@@ -551,7 +572,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, selected: Option<u64>, x: &mut Extra, 
                         if let Some(cv) = &mut c.curves {
                             let id = ui.id().with("curve_channel");
                             let mut ch: u8 = ui.data(|d| d.get_temp(id)).unwrap_or(0);
-                            theme::segmented(ui, "insp_curve_ch", &mut ch, &[(0, crate::i18n::t("Lumière", "Light")), (1, crate::i18n::t("Rouge", "Red")), (2, crate::i18n::t("Vert", "Green")), (3, crate::i18n::t("Bleu", "Blue"))]);
+                            let items = [(0, crate::i18n::t("Lumière", "Light")), (1, crate::i18n::t("Rouge", "Red")), (2, crate::i18n::t("Vert", "Green")), (3, crate::i18n::t("Bleu", "Blue"))];
+                            choice(ui, "insp_curve_ch", &mut ch, &items);
                             ui.data_mut(|d| d.insert_temp(id, ch));
                             let (pts, col) = match ch {
                                 1 => (&mut cv.r, egui::Color32::from_rgb(240, 90, 90)),
@@ -621,7 +643,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, selected: Option<u64>, x: &mut Extra, 
                     color_row(ui, crate::i18n::t("Couleur", "Colour"), &mut t.color);
                     row(ui, crate::i18n::t("Police", "Font"), |ui| {
                         let mut ch = false;
-                        egui::ComboBox::from_id_salt("insp_font").selected_text(t.font.clone()).show_ui(ui, |ui| {
+                        egui::ComboBox::from_id_salt("insp_font").selected_text(t.font.clone()).width(combo_width(ui)).truncate().show_ui(ui, |ui| {
                             for f in crate::title::FONTS { ch |= ui.selectable_value(&mut t.font, f.to_string(), f).changed(); }
                         });
                         ch
@@ -632,7 +654,7 @@ pub fn show(ui: &mut Ui, p: &mut Project, selected: Option<u64>, x: &mut Extra, 
                         b.changed() || i.changed()
                     });
                     if t.content.contains('\n') {
-                        row(ui, crate::i18n::t("Alignement", "Alignment"), |ui| theme::segmented(ui, "insp_align", &mut t.align, &[(TextAlign::Left, crate::i18n::t("Gauche", "Left")), (TextAlign::Center, "Centre"), (TextAlign::Right, crate::i18n::t("Droite", "Right"))]));
+                        row(ui, crate::i18n::t("Alignement", "Alignment"), |ui| choice(ui, "insp_align", &mut t.align, &[(TextAlign::Left, crate::i18n::t("Gauche", "Left")), (TextAlign::Center, "Centre"), (TextAlign::Right, crate::i18n::t("Droite", "Right"))]));
                     }
                     row(ui, crate::i18n::t("Fond", "Background"), |ui| {
                         let mut on = t.background[3] > 0;
@@ -654,12 +676,13 @@ pub fn show(ui: &mut Ui, p: &mut Project, selected: Option<u64>, x: &mut Extra, 
                             if on { t.border = [96, 205, 255, 255]; t.border_width = t.border_width.max(3.0); } else { t.border = [0; 4]; }
                             ch = true;
                         }
-                        if on {
-                            ch |= ui.color_edit_button_srgba_unmultiplied(&mut t.border).changed();
-                            ch |= ui.add(DragValue::new(&mut t.border_width).speed(0.2).range(0.5..=30.0).max_decimals(1).suffix(" px")).changed();
-                        }
+                        if on { ch |= ui.color_edit_button_srgba_unmultiplied(&mut t.border).changed(); }
                         ch
                     });
+                    // On its own row: toggle, colour and width side by side were wider than a narrow panel.
+                    if t.border[3] > 0 && t.border_width > 0.0 {
+                        row(ui, crate::i18n::t("Épaisseur bordure", "Border width"), |ui| ui.add(DragValue::new(&mut t.border_width).speed(0.2).range(0.5..=30.0).max_decimals(1).fr().suffix(" px")).changed());
+                    }
                     row(ui, crate::i18n::t("Étiquette", "Label"), |ui| ui.add(egui::TextEdit::singleline(&mut t.label).hint_text(crate::i18n::t("ex. VOUS", "e.g. YOU")).desired_width(140.0)).changed());
                     if !t.label.is_empty() { color_row(ui, crate::i18n::t("Couleur étiquette", "Label colour"), &mut t.label_color); }
                     row(ui, crate::i18n::t("Coches", "Check marks"), |ui| theme::pill_toggle(ui, &mut t.bullets, "").changed());
@@ -668,7 +691,8 @@ pub fn show(ui: &mut Ui, p: &mut Project, selected: Option<u64>, x: &mut Extra, 
                     row(ui, crate::i18n::t("Apparition", "Entrance"), |ui| {
                         use crate::model::{AnimKind, TextAnim};
                         let mut kind = t.anim.map(|a| Some(a.kind)).unwrap_or(None);
-                        let ch = theme::segmented(ui, "insp_anim", &mut kind, &[(None, crate::i18n::t("Aucune", "None")), (Some(AnimKind::Typewriter), crate::i18n::t("Frappe", "Typing")), (Some(AnimKind::Letters), crate::i18n::t("Lettres", "Letters")), (Some(AnimKind::Lines), crate::i18n::t("Lignes", "Lines")), (Some(AnimKind::Counter), crate::i18n::t("Compteur", "Counter"))]);
+                        let items = [(None, crate::i18n::t("Aucune", "None")), (Some(AnimKind::Typewriter), crate::i18n::t("Frappe", "Typing")), (Some(AnimKind::Letters), crate::i18n::t("Lettres", "Letters")), (Some(AnimKind::Lines), crate::i18n::t("Lignes", "Lines")), (Some(AnimKind::Counter), crate::i18n::t("Compteur", "Counter"))];
+                        let ch = choice(ui, "insp_anim", &mut kind, &items);
                         if ch {
                             t.anim = kind.map(|k| TextAnim { kind: k, start: 0.2, duration: match k { AnimKind::Typewriter | AnimKind::Counter => 1.5, AnimKind::Letters => 0.05, AnimKind::Lines => 0.4 }, cursor: k == AnimKind::Typewriter, at: None });
                         }
@@ -724,6 +748,52 @@ pub fn show(ui: &mut Ui, p: &mut Project, selected: Option<u64>, x: &mut Extra, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every clip kind, with every optional row shown, fits the narrowest inspector panel (260 px):
+    /// a too-wide row pushed the whole panel past its left edge (0.2.0).
+    #[test]
+    fn fits_narrow_panel() {
+        use crate::model::*;
+        let mut p = Project::default();
+        let media = |id, kind, name: &str| Media { id, name: name.into(), path: format!("C:/x/{name}").into(), kind, duration: 20.0, width: 1920, height: 1080, has_audio: kind != MediaType::Image };
+        p.media = vec![media(1, MediaType::Video, "une vidéo au nom très long.mp4"), media(7, MediaType::Image, "image.png"), media(9, MediaType::Audio, "musique.mp3")];
+        let mut v = Track::new("V1", TrackKind::Video);
+        let mut a = Clip { id: 2, media_id: Some(1), out: 4.0, blend: BlendMode::Screen, mask: Some(Mask::default()), lut: Some("C:/x/une table de couleurs au nom long.cube".into()),
+            curves: Some(Curves { master: vec![[0.0, 0.0], [1.0, 1.0]], r: vec![[0.0, 0.0], [1.0, 1.0]], g: vec![[0.0, 0.0], [1.0, 1.0]], b: vec![[0.0, 0.0], [1.0, 1.0]] }),
+            motion: Some(Motion { end_scale: 1.2, end_x: 0.0, end_y: 0.0, ease: Ease::InOut }), transition: Some(Transition { kind: TransitionKind::FadeBlack, duration: 0.5 }), ..Default::default() };
+        let q = a.base_pose();
+        a.set_key(0.0, q, 0.01);
+        a.set_key(2.0, q, 0.01);
+        v.clips = vec![a, Clip { id: 3, media_id: Some(1), start: 4.0, out: 4.0, ..Default::default() }];
+        let mut t = Track::new("V2", TrackKind::Video);
+        let mut title = Title::new("Deux\nlignes");
+        title.anim = Some(TextAnim { kind: AnimKind::Typewriter, start: 0.2, duration: 1.5, cursor: true, at: None });
+        (title.background, title.border, title.border_width, title.outline, title.label) = ([0, 0, 0, 160], [255; 4], 3.0, 2.0, "VOUS".into());
+        t.clips = vec![Clip { id: 4, out: 3.0, title: Some(title), ..Default::default() }, Clip { id: 5, start: 10.0, out: 3.0, shape: Some(Shape::new(ShapeKind::Arrow)), ..Default::default() }];
+        let mut i = Track::new("V3", TrackKind::Video);
+        i.clips = vec![Clip { id: 6, media_id: Some(7), out: 3.0, ..Default::default() }];
+        let mut s = Track::new("A1", TrackKind::Audio);
+        s.clips = vec![Clip { id: 8, media_id: Some(9), out: 3.0, ..Default::default() }];
+        p.tracks = vec![t, i, v, s];
+        for english in [false, true] {
+            crate::i18n::with(english, || {
+                for id in [2, 4, 5, 6, 8] {
+                    let ctx = egui::Context::default();
+                    crate::theme::setup(&ctx);
+                    // The width the inspector panel leaves inside its 10 px margins.
+                    let width = 260.0 - 20.0;
+                    for frame in 0..4 {
+                        let input = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 4000.0))), ..Default::default() };
+                        let _ = ctx.run_ui(input, |ui| {
+                            show(ui, &mut p.clone(), Some(id), &mut Extra { playhead: 1.0, ..Default::default() }, None);
+                            let used = ui.min_rect().width();
+                            assert!(frame == 0 || used <= width + 0.5, "clip {id} (english {english}): {used} px used for {width} px");
+                        });
+                    }
+                }
+            });
+        }
+    }
 
     #[test]
     fn placements() {

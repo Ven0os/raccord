@@ -111,6 +111,7 @@ fn pixelate(src: &[u8], w: usize, _h: usize, n: usize) -> Vec<u8> {
 /// Grey picture for tracking.
 pub struct Gray { pub w: usize, pub h: usize, pub px: Vec<f32> }
 impl Gray {
+    #[cfg(test)]
     pub fn from_rgba(w: usize, h: usize, rgba: &[u8]) -> Self {
         Gray { w, h, px: rgba.chunks(4).map(|p| 0.299 * p[0] as f32 + 0.587 * p[1] as f32 + 0.114 * p[2] as f32).collect() }
     }
